@@ -14,7 +14,7 @@ export const ROOMS={
 };
 export const CHEST={x:405,y:405};
 const CHEST_FRAME_MS=86, ATTACK_FRAMES=[[3,4,5],[3,4,5],[6,7,8,9]], ATTACK_DURATION=[330,330,440];
-const ITEM_REACH=116, COMBO_WINDOW=700;
+const ITEM_REACH=116, COMBO_WINDOW=1200;
 export const FINISHER_RECOVERY_MS=400;
 export const THIRD_HOLD_MS=350;
 export function createPlayer(){
@@ -112,7 +112,7 @@ export function clickGame(g,now=g.clock,target=null,holdThird=false){
   }
  }
  if(!g.armed)return 'none';
- if((g.attack||g.recovery>0)&&g.pending.length>=2)return 'busy';
+ if((g.attack||g.recovery>0)&&g.pending.length>=3)return 'busy';
  const stage=now-g.lastClick>=COMBO_WINDOW?1:(g.combo%3)+1;
  g.combo=stage;g.lastClick=now;
  const aim=aimFromTarget(g.player,target);
@@ -287,6 +287,7 @@ function boot(){
  }});
  window.addEventListener('pointerup',e=>{if(e.button===0)releaseAttack(g,performance.now());});
  window.addEventListener('pointercancel',()=>releaseAttack(g,performance.now(),true));
+ canvas.addEventListener('lostpointercapture',()=>{if(g.heldThird)releaseAttack(g,performance.now(),true);});
  const names=[...FRAME_NAMES,'room-square','room-rect','wall-h','wall-v','chests','question','sword','slashes'];
  Promise.all(names.map(name=>new Promise((resolve,reject)=>{
   const im=new Image();im.onload=()=>resolve([name,im]);im.onerror=()=>reject(name);
