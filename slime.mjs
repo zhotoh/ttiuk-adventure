@@ -1,7 +1,7 @@
-import {nudgeEnemy} from './combat.mjs?v=25';
+import {nudgeEnemy} from './combat.mjs?v=26';
 // Hop and bite use the supplied 6+6 sprite frames, preserving their baseline.
 export const SLIME_MAX_HP=7, SLIME_DAMAGE=1, SLIME_TOUCH=53, SLIME_JUMP_MS=650, SLIME_JUMP_DISTANCE=82*.4;
-export const SLIME_ATTACK_FRAME_MS=90, SLIME_HIT_MS=200, SLIME_RECOVERY_MS=300, SLIME_LANDING_PAUSE_MS=700, SLIME_CONTACT_WAIT_MS=700;
+export const SLIME_ATTACK_FRAME_MS=90, SLIME_HIT_MS=400, SLIME_RECOVERY_MS=300, SLIME_LANDING_PAUSE_MS=700, SLIME_CONTACT_WAIT_MS=700;
 const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
 const PLAYER_RADIUS=13,SLIME_RADIUS=27;
 export function createSlime(x=660,y=360){
@@ -92,7 +92,7 @@ export function drawSlime(ctx,imgs,s){
  if(s.phase==='dead')return;
  ctx.save();ctx.translate(Math.round(s.x),Math.round(s.y));ctx.scale(-s.face,1);
  if(s.phase==='hit'){
-  cell(ctx,imgs['slime-hit'],Math.min(3,Math.floor(s.elapsed/50)),4,128,-56,-107,112,112);
+  cell(ctx,imgs['slime-hit'],Math.min(3,Math.floor(s.elapsed/100)),4,128,-56,-107,112,112);
  }else{
   const i=slimeFrame(s);cell(ctx,imgs.slime,i,6,128,-56,-107,112,112);
   if(s.flashMs>0){ctx.globalAlpha=.58*Math.min(1,s.flashMs/140);cell(ctx,imgs['slime-hurt'],i,6,128,-56,-107,112,112);}
@@ -108,7 +108,7 @@ export function advanceEnemyEffects(effects,dt){
 }
 export function drawEnemyEffects(ctx,imgs,effects,room){
  for(const fx of effects){
-  if(fx.kind==='goblin-swing'||fx.room!==room||fx.elapsed>=fx.duration)continue;
+  if(!['boar-death','mushroom-death','poison-splash','slime-hop','slime-death'].includes(fx.kind)||fx.room!==room||fx.elapsed>=fx.duration)continue;
   const n=fx.kind==='boar-death'?8:fx.kind==='mushroom-death'?4:fx.kind==='poison-splash'?5:6,i=Math.min(n-1,Math.floor(fx.elapsed/fx.duration*n));
   const x=Math.round(fx.x),y=Math.round(fx.y);
   if(fx.kind==='boar-death')cell(ctx,imgs['boar-death'],i,4,160,x-100,y-175,200,200);

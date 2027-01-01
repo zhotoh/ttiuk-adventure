@@ -1,8 +1,8 @@
-import {nudgeEnemy} from './combat.mjs?v=25';
+import {nudgeEnemy} from './combat.mjs?v=26';
 // Enemy uses the supplied 18-frame sprite, 6 dash frames and red charge telegraph.
 export const BOAR_SPEED=710, BOAR_STUN_MS=2000, BOAR_PREP_MS=1000;
 // One field-space tile is 96 world pixels (roughly one character width).
-export const BOAR_DASH_MAX=96*6, BOAR_HIT_MS=200, BOAR_KNOCKBACK=12;
+export const BOAR_DASH_MAX=96*6, BOAR_HIT_MS=400, BOAR_KNOCKBACK=12;
 export const BOAR_MAX_HP=18, BOAR_FINISHER_ARMOR_MS=3000;
 const FOOT_R=25, BODY_RX=55, BODY_RY=28;
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
@@ -132,7 +132,7 @@ export function boarFrame(boar){
   default:return 0;
  }
 }
-export const boarHitFrame=boar=>boar.phase==='hit'?Math.min(3,Math.floor(boar.elapsed/50)):null;
+export const boarHitFrame=boar=>boar.phase==='hit'?Math.min(3,Math.floor(boar.elapsed/100)):null;
 export function boarDashFrame(boar){
  if(boar.phase!=='charge')return null;
  return boar.elapsed<150?Math.floor(boar.elapsed/75):2+Math.floor((boar.elapsed-150)/75)%4;

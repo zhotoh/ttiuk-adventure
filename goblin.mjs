@@ -1,4 +1,4 @@
-import {nudgeEnemy} from './combat.mjs?v=25';
+import {nudgeEnemy} from './combat.mjs?v=26';
 // Goblin art: two idle, three run, five club swing, five hit, five death frames.
 export const GOBLIN_HP=12,GOBLIN_DAMAGE=2,GOBLIN_SPEED=196*.9,GOBLIN_SIGHT=540,GOBLIN_CONTACT=60;
 export const GOBLIN_ATTACK_FRAME_MS=120,GOBLIN_SWING_MS=240,GOBLIN_RECOVERY_MS=500;
@@ -49,7 +49,7 @@ export function advanceGoblin(g,room,p,dt,onDamage=()=>{},onSwing=()=>{}){
  }else if(g.phase==='recover'){
   if(g.elapsed>=GOBLIN_RECOVERY_MS){if(gap(g,p)<=GOBLIN_CONTACT)startAttack(g,p);else {g.phase='run';g.elapsed=0;}}
  }else if(g.phase==='hit'){
-  const t=clamp(g.elapsed/250,0,1),ease=1-(1-t)**2;
+  const t=clamp(g.elapsed/400,0,1),ease=1-(1-t)**2;
   g.x=g.hitFrom.x+(g.hitTo.x-g.hitFrom.x)*ease;g.y=g.hitFrom.y+(g.hitTo.y-g.hitFrom.y)*ease;
   if(t>=1){g.phase='idle';g.elapsed=0;}
  }
@@ -69,7 +69,7 @@ export function receiveGoblinStrike(g,room,fx,damage){
 export function goblinFrame(g){
  if(g.phase==='dead')return 19;
  if(g.phase==='dying')return 15+Math.min(4,Math.floor(g.elapsed/100));
- if(g.phase==='hit')return 10+Math.min(4,Math.floor(g.elapsed/50));
+ if(g.phase==='hit')return 10+Math.min(4,Math.floor(g.elapsed/80));
  if(g.phase==='attack')return 5+Math.min(4,Math.floor(g.elapsed/GOBLIN_ATTACK_FRAME_MS));
  if(g.phase==='run')return [2,3,4,3][Math.floor(g.elapsed/85)%4];
  return Math.floor(g.elapsed/180)%2;
@@ -95,13 +95,12 @@ function cell(ctx,img,i,cols,size,x,y,w,h){
 }
 export function drawGoblin(ctx,imgs,g){
  const opacity=goblinDeathOpacity(g);if(opacity<=0)return;
- const i=goblinFrame(g),pose=goblinClubPose(g);
+ const i=goblinFrame(g);
  ctx.save();ctx.globalAlpha=opacity;ctx.translate(Math.round(g.x),Math.round(g.y));ctx.scale(-g.face,1);
  cell(ctx,imgs.goblin,i,5,160,-72,-135,144,144);
  if(g.flashMs>0&&g.phase!=='hit'&&g.phase!=='dying'&&g.phase!=='dead'){
   ctx.globalAlpha=.58*Math.min(1,g.flashMs/180);cell(ctx,imgs['goblin-hurt'],i,5,160,-72,-135,144,144);ctx.globalAlpha=1;
  }
- ctx.translate(pose.x,pose.y);ctx.rotate(pose.angle);ctx.drawImage(imgs.club,-18,-70,36,80);
  ctx.restore();
 }
 export function drawGoblinSwings(ctx,imgs,effects,room){

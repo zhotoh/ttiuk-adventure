@@ -1,8 +1,8 @@
-import {nudgeEnemy} from './combat.mjs?v=25';
-import {goblinDeathOpacity,GOBLIN_CORPSE_HOLD_MS,GOBLIN_FADE_MS} from './goblin.mjs?v=25';
-export const DART_GOBLIN_HP=9,DART_DAMAGE=2,DART_SPEED=450,DART_LIFETIME_MS=2200;
+import {nudgeEnemy} from './combat.mjs?v=26';
+import {goblinDeathOpacity,GOBLIN_CORPSE_HOLD_MS,GOBLIN_FADE_MS} from './goblin.mjs?v=26';
+export const DART_GOBLIN_HP=9,DART_DAMAGE=2,DART_SPEED=450,DART_LIFETIME_MS=2200*1.4;
 export const DART_GOBLIN_SIZE=.8,DART_SIZE=1.4;
-export const DART_GOBLIN_SPEED=145,DART_SIGHT=560,DART_NEAR=160,DART_FAR=340;
+export const DART_GOBLIN_SPEED=145,DART_SIGHT=560*1.4,DART_NEAR=160,DART_FAR=340*1.4;
 export const DART_ATTACK_FRAME_MS=120,DART_RECOVERY_MS=1250;
 const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
 export function createDartGoblin(x=660,y=350){
@@ -33,7 +33,7 @@ export function advanceDartGoblin(g,room,p,dt,fire=()=>{}){
   if(g.elapsed>=5*DART_ATTACK_FRAME_MS){g.phase='idle';g.elapsed=0;g.readyMs=DART_RECOVERY_MS;}
   return;
  }
- if(g.phase==='hit'){if(g.elapsed>=250){g.phase='idle';g.elapsed=0;}return;}
+ if(g.phase==='hit'){if(g.elapsed>=400){g.phase='idle';g.elapsed=0;}return;}
  const d=distance(g,p);facePlayer(g,p);
  if(d>DART_SIGHT){g.phase='idle';return;}
  if(d<DART_NEAR){
@@ -55,7 +55,7 @@ export function receiveDartGoblinStrike(g,fx,damage,room=null){
 export function dartGoblinFrame(g){
  if(g.phase==='dead')return 19;
  if(g.phase==='dying')return 15+Math.min(4,Math.floor(g.elapsed/100));
- if(g.phase==='hit')return 10+Math.min(4,Math.floor(g.elapsed/50));
+ if(g.phase==='hit')return 10+Math.min(4,Math.floor(g.elapsed/80));
  if(g.phase==='attack')return 5+Math.min(4,Math.floor(g.elapsed/DART_ATTACK_FRAME_MS));
  if(g.phase==='run')return [2,3,4,3][Math.floor(g.elapsed/100)%4];
  return Math.floor(g.elapsed/180)%2;

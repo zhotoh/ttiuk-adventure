@@ -156,3 +156,19 @@ export function nudgeEnemy(enemy,room,aim,rx,ry,amount=NORMAL_KNOCKBACK){
  }
  return delta;
 }
+
+// Poise builds on successive hits. A stagger ends after 400ms; two seconds of immunity
+// follows it. Boar preserves its separate three-second armor and charge immunity.
+export const STAGGER_MS=400, STAGGER_IMMUNITY_MS=2000;
+export const STAGGER_RESISTANCE={boar:6,slime:3,mushroom:4,goblin:4,dartGoblin:3,sparrow:3,chicken:4,cow:6,mouse:3};
+export function resolveStagger(enemy,kind,fx,now){
+ const resistance=STAGGER_RESISTANCE[kind]??4;
+ const blocked=enemy.phase==='hit'||now<(enemy.staggerUntil??0)||(kind==='boar'&&(enemy.phase==='charge'||enemy.armorMs>0));
+ if(now-(enemy.lastPoiseHit??-Infinity)>3000)enemy.poise=0;
+ enemy.lastPoiseHit=now;
+ if(blocked)return {...fx,stage:1};
+ enemy.poise=(enemy.poise??0)+(fx.charged?(resistance<=4?resistance:4):fx.stage===3?3:1);
+ if(enemy.poise<resistance)return {...fx,stage:1};
+ enemy.poise=0;enemy.staggerUntil=now+STAGGER_MS+STAGGER_IMMUNITY_MS;
+ return {...fx,stage:3};
+}

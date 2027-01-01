@@ -1,4 +1,4 @@
-import {nudgeEnemy} from './combat.mjs?v=25';
+import {nudgeEnemy} from './combat.mjs?v=26';
 // Stationary ranged enemy. Sprite indices 0..3 idle, 4..7 attack, 8..11 hurt, 12..15 death.
 export const MUSHROOM_HP=9, MUSHROOM_DAMAGE=3, MUSHROOM_RANGE=540;
 export const MUSHROOM_ATTACK_FRAME_MS=140, MUSHROOM_IDLE_MS=900, MUSHROOM_RECOVERY_MS=1450;
@@ -30,7 +30,7 @@ export function advanceMushroom(m,room,p,dt,fire=()=>{}){
  }else if(m.phase==='recover'){
   facePlayer(m,p);
   if(m.elapsed>=MUSHROOM_RECOVERY_MS){if(playerInRange(m,p))startAttack(m,p);else {m.phase='idle';m.elapsed=0;}}
- }else if(m.phase==='hit'&&m.elapsed>=200){m.phase='idle';m.elapsed=0;}
+ }else if(m.phase==='hit'&&m.elapsed>=400){m.phase='idle';m.elapsed=0;}
 }
 export function receiveMushroomStrike(m,fx,damage,room=null){
  if(m.phase==='dead')return 0;
@@ -42,7 +42,7 @@ export function receiveMushroomStrike(m,fx,damage,room=null){
 }
 export function mushroomFrame(m){
  if(m.phase==='attack')return 4+Math.min(3,Math.floor(m.elapsed/MUSHROOM_ATTACK_FRAME_MS));
- if(m.phase==='hit')return 8+Math.min(3,Math.floor(m.elapsed/50));
+ if(m.phase==='hit')return 8+Math.min(3,Math.floor(m.elapsed/100));
  return Math.floor(m.elapsed/150)%4;
 }
 function sweepPlayer(x0,y0,x1,y1,p){
