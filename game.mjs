@@ -1,4 +1,4 @@
-import {createBoar,advanceBoar,drawBoarWarning,drawBoar,hitBoar} from './boar.mjs?v=11';
+import {createBoar,advanceBoar,drawBoarWarning,drawBoar,hitBoar} from './boar.mjs?v=12';
 export const WIDTH=960, HEIGHT=600, DRAW_WIDTH=96*.9, DRAW_HEIGHT=160*.9, SPEED=215*1.3;
 export const VIEW_RANGE=1.3, VIEW_ZOOM=1/VIEW_RANGE;
 export const IDLE_FRAME_MS=420, WALK_FRAME_MS=115, WALK_ORDER=[2,3,2,4];
@@ -105,7 +105,16 @@ function startAttack(g,stage,aim=aimFromTarget(g.player),charge=null){
  if(charge?.aim)aim=charge.aim;
  g.attack={stage,aim,facing:aim.facing,elapsed:0,duration:ATTACK_DURATION[stage-1],effectSpawned:false,charge};
 }
+// Refresh a buffered strike from the live cursor when it is actually started.
+ // A charged third released before starting keeps the direction chosen on release.
+function startQueuedAttack(g,next){
+ const locked=next.charge?.released&&next.charge.charged;
+ const aim=locked?next.charge.aim:g.pointer?aimFromTarget(g.player,g.pointer):next.aim;
+ if(next.charge&&!locked)next.charge.aim=aim;
+ startAttack(g,next.stage,aim,next.charge);
+}
 export function clickGame(g,now=g.clock,target=null,holdThird=false){
+ if(target)g.pointer=target;
  if(g.heldThird)return 'holding';
  if(g.room==='start'&&nearChest(g)){
   if(g.chest.phase==='closed'){g.chest.phase='opening';g.chest.elapsed=0;return 'open';}
@@ -199,12 +208,12 @@ export function advanceGame(g,keys,dt,now=g.clock+dt*1000){
    const finishedStage=g.attack.stage,finishing=finishedStage===3;
    g.attack=null;
    if(finishing)g.recovery=FINISHER_RECOVERY_MS;
-   else if(g.pending.length){const next=g.pending.shift();startAttack(g,next.stage,next.aim,next.charge);}
+   else if(g.pending.length){const next=g.pending.shift();startQueuedAttack(g,next);}
    else continueHeldCombo(g,finishedStage,now);
   }
  } else if(g.recovery>0){
   g.recovery=Math.max(0,g.recovery-dt*1000);
-  if(g.recovery===0&&g.pending.length){const next=g.pending.shift();startAttack(g,next.stage,next.aim,next.charge);}
+  if(g.recovery===0&&g.pending.length){const next=g.pending.shift();startQueuedAttack(g,next);}
  }
  if(g.room==='field'){
   advanceBoar(g.boar,ROOMS.field,p,dt);
@@ -366,7 +375,7 @@ function boot(){
   if(result.startsWith('attack-')&&canvas.setPointerCapture)canvas.setPointerCapture(e.pointerId);
  }});
  window.addEventListener('pointermove',e=>{
-  if(activePointer===null||e.pointerId!==activePointer)return;
+  if(activePointer!==null&&e.pointerId!==activePointer)return;
   point={x:e.clientX,y:e.clientY};
   updatePointerAim(g,worldTarget());
  });
@@ -381,7 +390,7 @@ function boot(){
   const imgs=Object.fromEntries(entries);let prev=null,lastStatus='';
   function tick(time){
    const dt=prev===null?0:Math.min((time-prev)/1000,.05);prev=time;
-   if(g.buttonHeld&&point)updatePointerAim(g,worldTarget());
+   if(point)updatePointerAim(g,worldTarget());
    advanceGame(g,keys,dt,time);render(ctx,imgs,g);
    const msg=g.chest.phase==='opening'?'보물상자를 여는 중…':g.armed?(g.heldThird?'3타 차징 중 · 마우스를 놓아 발동':'좌클릭 · 검 공격'):g.chest.phase==='loot'&&nearChest(g)?'좌클릭 · 검 장착':showQuestion(g)?'좌클릭 · 상자 열기':'W A S D · 이동';
    if(msg!==lastStatus){status.textContent=msg;lastStatus=msg;}
