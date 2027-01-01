@@ -1,4 +1,4 @@
-import {createBoar,advanceBoar,drawBoarWarning,drawBoar} from './boar.mjs?v=10';
+import {createBoar,advanceBoar,drawBoarWarning,drawBoar,hitBoar} from './boar.mjs?v=11';
 export const WIDTH=960, HEIGHT=600, DRAW_WIDTH=96*.9, DRAW_HEIGHT=160*.9, SPEED=215*1.3;
 export const VIEW_RANGE=1.3, VIEW_ZOOM=1/VIEW_RANGE;
 export const IDLE_FRAME_MS=420, WALK_FRAME_MS=115, WALK_ORDER=[2,3,2,4];
@@ -18,7 +18,7 @@ export const CHEST={x:405,y:405};
 const CHEST_FRAME_MS=86, ATTACK_FRAMES=[[3,4,5],[3,4,5],[6,7,8,9]], ATTACK_DURATION=[330,330,440];
 const ITEM_REACH=116, COMBO_WINDOW=1200;
 export const FINISHER_RECOVERY_MS=400;
-export const THIRD_HOLD_MS=350;
+export const THIRD_HOLD_MS=1000, THIRD_CANCEL_MS=3000;
 export function createPlayer(){
  return {x:405,y:620,facing:-1,moving:false,elapsed:0,horizontalInput:0};
 }
@@ -153,9 +153,18 @@ function continueHeldCombo(g,finishedStage,now){
  g.combo=stage;g.lastClick=now;
  startAttack(g,stage,aim,charge);
 }
+// Cancel a reserved or already raised third without generating a slash.
+function cancelThird(g){
+ const charge=g.heldThird;if(!charge)return false;
+ if(g.attack?.charge===charge)g.attack=null;
+ g.pending=g.pending.filter(next=>next.charge!==charge);
+ g.heldThird=null;g.autoChain=false;g.combo=0;g.lastClick=-Infinity;
+ return true;
+}
 export function releaseAttack(g,now=g.clock,cancelled=false){
  const charge=g.heldThird;if(!charge)return false;
- charge.charged=!cancelled&&now-charge.pressedAt>=THIRD_HOLD_MS;
+ if(cancelled||now-charge.pressedAt>=THIRD_CANCEL_MS){cancelThird(g);return false;}
+ charge.charged=now-charge.pressedAt>=THIRD_HOLD_MS;
  charge.released=true;g.heldThird=null;
  // The reserved third attack doesn't time out while being held.
  g.lastClick=now;
@@ -163,6 +172,7 @@ export function releaseAttack(g,now=g.clock,cancelled=false){
 }
 export function advanceGame(g,keys,dt,now=g.clock+dt*1000){
  g.clock+=dt*1000;
+ if(g.heldThird&&!g.heldThird.released&&now-g.heldThird.pressedAt>=THIRD_CANCEL_MS)cancelThird(g);
  for(const fx of g.effects)fx.elapsed+=dt*1000;
  g.effects=g.effects.filter(fx=>fx.elapsed<fx.duration);
  const p=g.player,d=movement(p,keys),moving=!!(d.x||d.y);
@@ -196,7 +206,14 @@ export function advanceGame(g,keys,dt,now=g.clock+dt*1000){
   g.recovery=Math.max(0,g.recovery-dt*1000);
   if(g.recovery===0&&g.pending.length){const next=g.pending.shift();startAttack(g,next.stage,next.aim,next.charge);}
  }
- if(g.room==='field')advanceBoar(g.boar,ROOMS.field,p,dt);
+ if(g.room==='field'){
+  advanceBoar(g.boar,ROOMS.field,p,dt);
+  for(const fx of g.effects){
+   if(fx.room!=='field'||fx.boarHit||!slashHitsBoar(fx,g.boar))continue;
+   fx.boarHit=true;
+   hitBoar(g.boar,ROOMS.field,fx.aim.x,fx.aim.y);
+  }
+ }
  const ease=1-Math.exp(-dt*8);
  g.camera.x+=(p.x-g.camera.x)*ease;g.camera.y+=(p.y-DRAW_HEIGHT/2-g.camera.y)*ease;
 }
@@ -234,6 +251,14 @@ export function slashDistance(stage,charged=false){
  // The larger charged crescent expands outward while keeping its inner edge near the player.
  const normal=stage===3?140:108;
  return charged&&stage===3?normal+halfFrameWidth(stage)*(slashScale(stage,true)-slashScale(stage,false)):normal;
+}
+// Compare the boar body center with the oriented slash, not the cursor.
+export function slashHitsBoar(fx,boar){
+ const x=boar.x-fx.x,y=boar.y-60-fx.y;
+ const forward=x*fx.aim.x+y*fx.aim.y,side=-x*fx.aim.y+y*fx.aim.x;
+ // The crescent has a smaller longitudinal reach than its full transparent cell.
+ const half=halfFrameWidth(fx.stage)*fx.scale;
+ return Math.abs(forward)<=half+42&&Math.abs(side)<=70*fx.scale+36;
 }
 export function effectFrame(fx){
  const seq=ATTACK_FRAMES[fx.stage-1];
@@ -348,10 +373,10 @@ function boot(){
  window.addEventListener('pointerup',e=>{if(e.button===0&&activePointer!==null)end(e);});
  window.addEventListener('pointercancel',e=>{if(activePointer!==null)end(e,true);});
  canvas.addEventListener('lostpointercapture',e=>{if(activePointer!==null&&g.buttonHeld)end(e,true);});
- const names=[...FRAME_NAMES,'room-square','room-rect','wall-h','wall-v','chests','question','sword','slashes','boar','boar-dash','boar-warning'];
+ const names=[...FRAME_NAMES,'room-square','room-rect','wall-h','wall-v','chests','question','sword','slashes','boar','boar-dash','boar-warning','boar-hit'];
  Promise.all(names.map(name=>new Promise((resolve,reject)=>{
   const im=new Image();im.onload=()=>resolve([name,im]);im.onerror=()=>reject(name);
-  im.src='./assets/'+name+(FRAME_NAMES.includes(name)?'.png?v=1':name.startsWith('boar')?'.webp?v=10':'.webp?v=2');
+  im.src='./assets/'+name+(FRAME_NAMES.includes(name)?'.png?v=1':name==='boar-hit'?'.webp?v=11':name.startsWith('boar')?'.webp?v=10':'.webp?v=2');
  }))).then(entries=>{
   const imgs=Object.fromEntries(entries);let prev=null,lastStatus='';
   function tick(time){

@@ -1,5 +1,7 @@
 // Enemy uses the supplied 18-frame sprite, 6 dash frames and red charge telegraph.
 export const BOAR_SPEED=710, BOAR_STUN_MS=2000, BOAR_PREP_MS=1000;
+// One field-space tile is 96 world pixels (roughly one character width).
+export const BOAR_DASH_MAX=96*2, BOAR_HIT_MS=200, BOAR_KNOCKBACK=12;
 const FOOT_R=25, BODY_RX=55, BODY_RY=28;
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 export function createBoar(){
@@ -27,7 +29,10 @@ export function beginBoarPrep(boar,room,player){
  const tx=player.x-boar.x,ty=player.y-boar.y,n=Math.hypot(tx,ty);
  boar.dx=n>1?tx/n:boar.face;boar.dy=n>1?ty/n:0;
  if(Math.abs(boar.dx)>.01)boar.face=boar.dx>0?1:-1;
- boar.path=boarBoundaryPath(boar,room,boar.dx,boar.dy);
+ const boundary=boarBoundaryPath(boar,room,boar.dx,boar.dy);
+ boar.path=boundary.length<=BOAR_DASH_MAX?boundary:{
+  length:BOAR_DASH_MAX,x:boar.x+boar.dx*BOAR_DASH_MAX,y:boar.y+boar.dy*BOAR_DASH_MAX,wall:false,side:null
+ };
  boar.remaining=boar.path.length;
  boar.phase='prep';boar.elapsed=0;boar.hitWall=false;
 }
@@ -37,9 +42,25 @@ function finishDash(boar){
  boar.hitWall=boar.path.wall;
  boar.phase=boar.hitWall?'impact':'recover';
 }
+// Hit interrupts stun (including the impact transition), preparation and charge.
+export function hitBoar(boar,room,dx,dy){
+ const n=Math.hypot(dx,dy)||1;dx/=n;dy/=n;
+ const minX=room.wall.left+BODY_RX,maxX=room.w-room.wall.right-BODY_RX;
+ const minY=room.wall.top+BODY_RY,maxY=room.h-room.wall.bottom-BODY_RY;
+ boar.hitFrom={x:boar.x,y:boar.y};
+ boar.hitTo={x:clamp(boar.x+dx*BOAR_KNOCKBACK,minX,maxX),y:clamp(boar.y+dy*BOAR_KNOCKBACK,minY,maxY)};
+ boar.phase='hit';boar.elapsed=0;boar.hitWall=false;boar.remaining=0;boar.path=null;
+}
 export function advanceBoar(boar,room,player,dt){
  boar.elapsed+=dt*1000;
  switch(boar.phase){
+  case 'hit': {
+   const t=clamp(boar.elapsed/BOAR_HIT_MS,0,1),ease=1-(1-t)**2;
+   boar.x=boar.hitFrom.x+(boar.hitTo.x-boar.hitFrom.x)*ease;
+   boar.y=boar.hitFrom.y+(boar.hitTo.y-boar.hitFrom.y)*ease;
+   if(t>=1){boar.phase='recover';boar.elapsed=0;boar.hitFrom=null;boar.hitTo=null;}
+   break;
+  }
   case 'idle':
    if(boar.elapsed>=650)beginBoarPrep(boar,room,player);
    break;
@@ -77,6 +98,7 @@ export function boarFrame(boar){
   default:return 0;
  }
 }
+export const boarHitFrame=boar=>boar.phase==='hit'?Math.min(3,Math.floor(boar.elapsed/50)):null;
 export function boarDashFrame(boar){
  if(boar.phase!=='charge')return null;
  return boar.elapsed<150?Math.floor(boar.elapsed/75):2+Math.floor((boar.elapsed-150)/75)%4;
@@ -107,6 +129,8 @@ export function drawBoar(ctx,imgs,boar){
   atlas(ctx,imgs['boar-dash'],dash,3,192,-112,-105,224,210);ctx.restore();
  }
  ctx.save();ctx.translate(Math.round(boar.x),Math.round(boar.y));ctx.scale(-boar.face,1);
- atlas(ctx,imgs.boar,boarFrame(boar),6,160,-87,-153,174,174);
+ const hit=boarHitFrame(boar);
+ if(hit!==null)atlas(ctx,imgs['boar-hit'],hit,4,160,-87,-153,174,174);
+ else atlas(ctx,imgs.boar,boarFrame(boar),6,160,-87,-153,174,174);
  ctx.restore();
 }
