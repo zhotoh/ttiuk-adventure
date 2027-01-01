@@ -1,6 +1,8 @@
 // Goblin art: two idle, three run, five club swing, five hit, five death frames.
 export const GOBLIN_HP=12,GOBLIN_DAMAGE=2,GOBLIN_SPEED=196,GOBLIN_SIGHT=540,GOBLIN_CONTACT=60;
 export const GOBLIN_ATTACK_FRAME_MS=120,GOBLIN_SWING_MS=240,GOBLIN_RECOVERY_MS=500;
+export const GOBLIN_CORPSE_HOLD_MS=1000,GOBLIN_FADE_MS=500;
+export function goblinDeathOpacity(g){return g.phase==='dead'?Math.max(0,Math.min(1,1-(g.elapsed-GOBLIN_CORPSE_HOLD_MS)/GOBLIN_FADE_MS)):1;}
 const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
 export function createGoblin(x=660,y=350){
  return {x,y,hp:GOBLIN_HP,maxHp:GOBLIN_HP,phase:'idle',elapsed:0,face:-1,aim:{x:-1,y:0},flashMs:0,swung:false,hitResolved:false};
@@ -19,10 +21,10 @@ function strikeInRange(g,p){
  return gap(g,p)<=78&&(n<5||(dx*g.aim.x+dy*g.aim.y)/n>=.35);
 }
 export function advanceGoblin(g,room,p,dt,onDamage=()=>{},onSwing=()=>{}){
- if(g.phase==='dead')return;
+ if(g.phase==='dead'){g.elapsed=Math.min(g.elapsed+dt*1000,GOBLIN_CORPSE_HOLD_MS+GOBLIN_FADE_MS);return;}
  const ms=dt*1000;g.elapsed+=ms;g.flashMs=Math.max(0,g.flashMs-ms);
  if(g.phase==='dying'){
-  if(g.elapsed>=500){g.phase='dead';g.elapsed=500;}
+  if(g.elapsed>=500){g.phase='dead';g.elapsed=0;}
   return;
  }
  if(g.phase==='idle'||g.phase==='run'){
@@ -90,8 +92,9 @@ function cell(ctx,img,i,cols,size,x,y,w,h){
  ctx.drawImage(img,(i%cols)*size,Math.floor(i/cols)*size,size,size,x,y,w,h);
 }
 export function drawGoblin(ctx,imgs,g){
+ const opacity=goblinDeathOpacity(g);if(opacity<=0)return;
  const i=goblinFrame(g),pose=goblinClubPose(g);
- ctx.save();ctx.translate(Math.round(g.x),Math.round(g.y));ctx.scale(-g.face,1);
+ ctx.save();ctx.globalAlpha=opacity;ctx.translate(Math.round(g.x),Math.round(g.y));ctx.scale(-g.face,1);
  cell(ctx,imgs.goblin,i,5,160,-72,-135,144,144);
  if(g.flashMs>0&&g.phase!=='hit'&&g.phase!=='dying'&&g.phase!=='dead'){
   ctx.globalAlpha=.58*Math.min(1,g.flashMs/180);cell(ctx,imgs['goblin-hurt'],i,5,160,-72,-135,144,144);ctx.globalAlpha=1;

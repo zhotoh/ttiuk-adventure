@@ -1,7 +1,8 @@
 import {createBoar,advanceBoar,drawBoarWarning,drawBoar,receiveBoarStrike} from './boar.mjs?v=14';
 import {createSlime,advanceSlime,receiveSlimeStrike,drawSlime,spawnEnemyEffect,advanceEnemyEffects,drawEnemyEffects} from './slime.mjs?v=23';
-import {createGoblin,advanceGoblin,receiveGoblinStrike,drawGoblin,drawGoblinSwings,GOBLIN_SWING_MS} from './goblin.mjs?v=23';
-import {createMushroom,advanceMushroom,receiveMushroomStrike,advancePoisonShots,drawMushroom,drawPoisonShots} from './mushroom.mjs?v=21';
+import {createGoblin,advanceGoblin,receiveGoblinStrike,drawGoblin,drawGoblinSwings,GOBLIN_SWING_MS} from './goblin.mjs?v=24';
+import {createDartGoblin,advanceDartGoblin,receiveDartGoblinStrike,drawDartGoblin,drawDartShots} from './dart-goblin.mjs?v=24';
+import {createMushroom,advanceMushroom,receiveMushroomStrike,advancePoisonShots,drawMushroom,drawPoisonShots} from './mushroom.mjs?v=24';
 import {INTRO_DIALOGUE,openDialogue,currentDialogue,advanceDialogue,drawDialogue} from './dialogue.mjs?v=19';
 import {createStats,advanceStats,damagePlayer,cameraShake,payCharge,dashHitsPlayer,drawHUD,applyPoison,awardChargedKill,strikeDamage,createDamageNumber,advanceDamageNumbers,drawDamageNumbers} from './combat.mjs?v=21';
 export const WIDTH=960, HEIGHT=600, DRAW_WIDTH=96*.9, DRAW_HEIGHT=160*.9, SPEED=215*1.3;
@@ -24,7 +25,10 @@ export const ROOMS={
  'mushroom-field':{w:1320,h:800,asset:'room-rect',north:'goblin-field',south:'slime-field',west:null,east:null,
   openings:{north:[.463,.537],south:[.463,.537],west:[.439,.562],east:[.439,.562]},
   wall:{left:29,right:29,top:43,bottom:43}},
- 'goblin-field':{w:1320,h:800,asset:'room-rect',north:null,south:'mushroom-field',west:null,east:null,
+ 'goblin-field':{w:1320,h:800,asset:'room-rect',north:'dart-field',south:'mushroom-field',west:null,east:null,
+  openings:{north:[.463,.537],south:[.463,.537],west:[.439,.562],east:[.439,.562]},
+  wall:{left:29,right:29,top:43,bottom:43}},
+ 'dart-field':{w:1320,h:800,asset:'room-rect',north:null,south:'goblin-field',west:null,east:null,
   openings:{north:[.463,.537],south:[.463,.537],west:[.439,.562],east:[.439,.562]},
   wall:{left:29,right:29,top:43,bottom:43}}
 };
@@ -38,7 +42,7 @@ export function createPlayer(){
 }
 export function createGame(){
  const player=createPlayer();
- return {player,dialogue:null,stats:createStats(),room:'start',boar:createBoar(),slime:createSlime(),mushroom:createMushroom(),goblin:createGoblin(),projectiles:[],enemyEffects:[],attackModifiers:{damage:1,speed:1},camera:{x:player.x,y:player.y-DRAW_HEIGHT/2},
+ return {player,dialogue:null,stats:createStats(),room:'start',boar:createBoar(),slime:createSlime(),mushroom:createMushroom(),goblin:createGoblin(),dartGoblin:createDartGoblin(),projectiles:[],enemyEffects:[],attackModifiers:{damage:1,speed:1},camera:{x:player.x,y:player.y-DRAW_HEIGHT/2},
   chest:{phase:'closed',elapsed:0},armed:false,attack:null,heldThird:null,buttonHeld:false,press:null,pointer:null,effects:[],damageNumbers:[],recovery:0,pending:[],combo:0,lastClick:-Infinity,clock:0};
 }
 export function pressKey(p,keys,code){
@@ -304,8 +308,20 @@ export function advanceGame(g,keys,dt,now=g.clock+dt*1000){
     if(b.hp<=0)awardChargedKill(g.stats,fx);
    }
   }
+ }else if(g.room==='dart-field'){
+  const b=g.dartGoblin,r=ROOMS[g.room];
+  advanceDartGoblin(b,{...r,id:g.room},p,dt,shot=>g.projectiles.push(shot));
+  for(const fx of g.effects){
+   if(b.hp<=0||fx.room!==g.room||fx.dartGoblinHit||!slashHitsGoblin(fx,b))continue;
+   fx.dartGoblinHit=true;
+   const damage=receiveDartGoblinStrike(b,fx,fx.damage??strikeDamage(fx));
+   if(damage>0){g.damageNumbers.push(createDamageNumber(g.room,b.x,b.y-104,damage));if(b.hp<=0)awardChargedKill(g.stats,fx);}
+  }
  }
- g.projectiles=advancePoisonShots(g.projectiles,ROOMS,g.room,p,dt,d=>applyPoison(g.stats,d),(x,y)=>g.enemyEffects.push(spawnEnemyEffect(g.room,'poison-splash',x,y)));
+ // A corpse fades even if the player steps out of the room.
+ if(g.room!=='goblin-field'&&g.goblin.hp<=0)advanceGoblin(g.goblin,ROOMS['goblin-field'],p,dt);
+ if(g.room!=='dart-field'&&g.dartGoblin.hp<=0)advanceDartGoblin(g.dartGoblin,ROOMS['dart-field'],p,dt);
+ g.projectiles=advancePoisonShots(g.projectiles,ROOMS,g.room,p,dt,(d,kind)=>kind==='dart'?damagePlayer(g.stats,d):applyPoison(g.stats,d),(x,y,kind)=>{if(kind==='poison')g.enemyEffects.push(spawnEnemyEffect(g.room,'poison-splash',x,y));});
  const ease=1-Math.exp(-dt*8);
  g.camera.x+=(p.x-g.camera.x)*ease;g.camera.y+=(p.y-DRAW_HEIGHT/2-g.camera.y)*ease;
 }
@@ -458,8 +474,11 @@ function render(ctx,imgs,g){
  }else if(g.room==='goblin-field'){
   if(g.goblin.y<=g.player.y){drawGoblin(ctx,imgs,g.goblin);drawPig(ctx,imgs,g);}
   else {drawPig(ctx,imgs,g);drawGoblin(ctx,imgs,g.goblin);}
+ }else if(g.room==='dart-field'){
+  if(g.dartGoblin.y<=g.player.y){drawDartGoblin(ctx,imgs,g.dartGoblin);drawPig(ctx,imgs,g);}
+  else {drawPig(ctx,imgs,g);drawDartGoblin(ctx,imgs,g.dartGoblin);}
  } else {if(g.room==='start')drawChest(ctx,imgs,g);drawPig(ctx,imgs,g);}
- drawEnemyEffects(ctx,imgs,g.enemyEffects,g.room);drawGoblinSwings(ctx,imgs,g.enemyEffects,g.room);drawPoisonShots(ctx,imgs,g.projectiles,g.room);drawOriginalSlashes(ctx,imgs,g);drawDamageNumbers(ctx,g.damageNumbers,g.room);
+ drawEnemyEffects(ctx,imgs,g.enemyEffects,g.room);drawGoblinSwings(ctx,imgs,g.enemyEffects,g.room);drawPoisonShots(ctx,imgs,g.projectiles,g.room);drawDartShots(ctx,imgs,g.projectiles,g.room);drawOriginalSlashes(ctx,imgs,g);drawDamageNumbers(ctx,g.damageNumbers,g.room);
  ctx.restore();drawHUD(ctx,imgs,g.stats);drawDialogue(ctx,imgs,g,WIDTH,HEIGHT);
 }
 function boot(){
@@ -500,14 +519,14 @@ function boot(){
  window.addEventListener('pointerup',e=>{if(e.button===0&&activePointer!==null)end(e);});
  window.addEventListener('pointercancel',e=>{if(activePointer!==null)end(e,true);});
  canvas.addEventListener('lostpointercapture',e=>{if(activePointer!==null&&g.buttonHeld)end(e,true);});
- const names=[...FRAME_NAMES,'room-square','room-rect','wall-h','wall-v','chests','question','sword','slashes','boar','boar-dash','boar-warning','boar-hit','hud-frame','hud-bars','boar-death','slime','slime-fx','slime-hit','portraits','mushroom','poison-fx','goblin','club','club-fx'];
+ const names=[...FRAME_NAMES,'room-square','room-rect','wall-h','wall-v','chests','question','sword','slashes','boar','boar-dash','boar-warning','boar-hit','hud-frame','hud-bars','boar-death','slime','slime-fx','slime-hit','portraits','mushroom','poison-fx','goblin','club','club-fx','dart-goblin','dart'];
  Promise.all(names.map(name=>new Promise((resolve,reject)=>{
   const im=new Image();im.onload=()=>resolve([name,im]);im.onerror=()=>reject(name);
-  im.src='./assets/'+name+(FRAME_NAMES.includes(name)?'.png?v=1':['goblin','club','club-fx'].includes(name)?'.webp?v=23':name==='mushroom'||name==='poison-fx'?'.webp?v=20':name==='portraits'?'.webp?v=19':name==='slime'||name==='slime-fx'?'.webp?v=18':name==='slime-hit'||name==='boar-death'?'.webp?v=17':name.startsWith('hud-')?'.webp?v=13':name==='boar-hit'?'.webp?v=11':name.startsWith('boar')?'.webp?v=10':'.webp?v=2');
+  im.src='./assets/'+name+(FRAME_NAMES.includes(name)?'.png?v=1':['dart-goblin','dart'].includes(name)?'.webp?v=24':['goblin','club','club-fx'].includes(name)?'.webp?v=23':name==='mushroom'||name==='poison-fx'?'.webp?v=20':name==='portraits'?'.webp?v=19':name==='slime'||name==='slime-fx'?'.webp?v=18':name==='slime-hit'||name==='boar-death'?'.webp?v=17':name.startsWith('hud-')?'.webp?v=13':name==='boar-hit'?'.webp?v=11':name.startsWith('boar')?'.webp?v=10':'.webp?v=2');
  }))).then(entries=>{
   const imgs=Object.fromEntries(entries);let prev=null,lastStatus='';
   // Cache the red-tinted sprites once; no per-frame canvas allocation.
-  for(const name of [...FRAME_NAMES,'boar','slime','mushroom','goblin']){
+  for(const name of [...FRAME_NAMES,'boar','slime','mushroom','goblin','dart-goblin']){
    const img=imgs[name],c=document.createElement('canvas');c.width=img.width;c.height=img.height;
    const t=c.getContext('2d');t.drawImage(img,0,0);t.globalCompositeOperation='source-atop';
    t.fillStyle='rgba(228,40,32,.48)';t.fillRect(0,0,c.width,c.height);imgs[name+'-hurt']=c;
