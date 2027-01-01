@@ -1,9 +1,9 @@
-import {nudgeEnemy} from './combat.mjs?v=26';
+import {nudgeEnemy} from './combat.mjs?v=28';
 
 export const SPARROW_HP=6, SPARROW_DAMAGE=2, SPARROW_AIR_MS=3000;
 export const SPARROW_WARNING_MS=800, SPARROW_DIVE_MS=200, SPARROW_GROUND_MS=1500, SPARROW_RISE_MS=300;
 export const COW_HP=16,COW_DAMAGE=3,COW_READY_MS=1000,COW_SPEED=220,COW_SIGHT=575,COW_CONTACT=78;
-export const COW_WARN_MS=850,COW_SLAM_MS=350,COW_RECOVERY_MS=650;
+export const COW_WARN_MS=850,COW_SLAM_MS=350,COW_RECOVERY_MS=650,COW_ATTACK_SCALE=2.2;
 export const ANIMAL_STAGGER_MS=400,CORPSE_HOLD_MS=1000,CORPSE_FADE_MS=500;
 const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
 const chooseAirTime=(random=Math.random)=>SPARROW_AIR_MS-400+random()*800;
@@ -90,7 +90,7 @@ function advanceCow(b,room,p,ms,onDamage,onEffect){
   enter(b,'slam');
   const {x,y}=b.target;
   onEffect('cow-impact',x,y,{duration:440,face:b.face});
-  if(ellipse(p,x,y,78,53))onDamage(COW_DAMAGE);
+  if(ellipse(p,x,y,78*COW_ATTACK_SCALE,53*COW_ATTACK_SCALE))onDamage(COW_DAMAGE);
  }else if(b.phase==='slam'&&b.elapsed>=COW_SLAM_MS){
   b.target=null;enter(b,'recover');
  }else if(b.phase==='recover'&&b.elapsed>=COW_RECOVERY_MS){
@@ -164,7 +164,7 @@ export function drawAnimalWarning(ctx,imgs,b){
   ctx.drawImage(imgs['sparrow-warning'],x-60,y-42,120,84);ctx.restore();
  }else{
   const i=Math.min(4,Math.floor(b.elapsed/COW_WARN_MS*5));
-  cell(ctx,imgs.cowfx,i,5,x-84,y-105,168,168);
+  cell(ctx,imgs.cowfx,i,5,x-84*COW_ATTACK_SCALE,y-105*COW_ATTACK_SCALE,168*COW_ATTACK_SCALE,168*COW_ATTACK_SCALE);
  }
 }
 export function drawAnimalEffects(ctx,imgs,effects,room){
@@ -182,7 +182,7 @@ export function drawAnimalEffects(ctx,imgs,effects,room){
    cell(ctx,imgs.sparrowfx,8+i4,4,x-55,y-alt-118,110,132);
   }else if(fx.kind==='cow-impact'){
    const i=Math.min(4,Math.floor(fx.elapsed/fx.duration*5));
-   cell(ctx,imgs.cowfx,5+i,5,x-84,y-142,168,168);
+   cell(ctx,imgs.cowfx,5+i,5,x-84*COW_ATTACK_SCALE,y-142*COW_ATTACK_SCALE,168*COW_ATTACK_SCALE,168*COW_ATTACK_SCALE);
   }
  }
 }

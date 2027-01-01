@@ -1,11 +1,12 @@
 // Footprint collisions are independent of artwork, weapon swings and flying sprites.
 // Vertical radii are smaller for the top-down perspective.
 import {boarBoundaryPath,BOAR_DASH_MAX} from './boar.mjs?v=26';
-const radii={boar:[55,28],slime:[27,21],mushroom:[28,20],goblin:[30,21],dartGoblin:[24,17],sparrow:[20,15],chicken:[30,21],cow:[38,26],mouse:[20,15],dog:[30,21]};
+const radii={boar:[55,28],slime:[27,21],mushroom:[28,20],goblin:[30,21],dartGoblin:[24,17],sparrow:[20,15],chicken:[30,21],cow:[38,26],mouse:[20,15],dog:[30,21],viking:[32,21],bombMouse:[20,15],knight:[30,21],spear:[28,21],shield:[33,23],crow:[20,15],ghost:[21,17],mage:[27,20],healer:[26,20],spider:[29,19]};
 export const solidEnemy=({kind,b})=>b.hp>0&&!(kind==='boar'&&b.phase==='charge')&&(kind!=='sparrow'||['ground','hit'].includes(b.phase));
 export const enemyFootprint=kind=>radii[kind]??[30,21];
 const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
 function weight(e){
+ if(e.kind==='shield'&&e.b.phase==='guard')return 0;
  if(e.kind==='boar'&&e.b.phase==='prep')return .05;
  if(e.kind==='mushroom'||e.b.phase==='warning'||e.b.phase==='attack')return .22;
  return 1;
@@ -15,6 +16,7 @@ export function overlapping(a,b,tolerance=0){
  return Math.hypot((a.b.x-b.b.x)/(ax+bx),(a.b.y-b.b.y)/(ay+by))<1-tolerance;
 }
 function shift(e,room,dx,dy){
+ if(e.kind==='shield'&&e.b.phase==='guard')return {x:0,y:0};
  const b=e.b,[rx,ry]=enemyFootprint(e.kind),ox=b.x,oy=b.y;
  // Keep collision-induced displacements on the walkable floor.
  b.x=clamp(b.x+dx,room.wall.left+rx,room.w-room.wall.right-rx);
@@ -36,7 +38,7 @@ export function resolveEnemyCollisions(entries,room){
    if(d<1e-8){const angle=(i*2.399963+j*1.618034)% (2*Math.PI);nx=Math.cos(angle);ny=Math.sin(angle);d=0;}
    else{nx/=d;ny/=d;}
    const dx=nx*rx*(1-d+.004),dy=ny*ry*(1-d+.004);
-   const wa=weight(a),wb=weight(b),share=wa/(wa+wb);
+   const wa=weight(a),wb=weight(b);if(wa+wb===0)continue;const share=wa/(wa+wb);
    const sa=shift(a,room,-dx*share,-dy*share),sb=shift(b,room,dx*(1-share),dy*(1-share));
    // If a wall prevents one monster from moving, let the other take the remainder.
    const mx=dx-sb.x+sa.x,my=dy-sb.y+sa.y;

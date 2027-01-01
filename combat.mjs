@@ -1,7 +1,7 @@
 // Integer gameplay resources; max/min and current can be updated independently.
 export const STAT_KEYS=['health','shield','mana'];
 export const SHIELD_REGEN_DELAY_MS=4000, SHIELD_REGEN_INTERVAL_MS=1000, HUD_DELTA_MS=1100;
-export const FULL_CHARGE_KILL_MANA=15, POISON_TICK_MS=1000;
+export const FULL_CHARGE_KILL_MANA=10, POISON_TICK_MS=1000;
 const clamp=(n,min,max)=>Math.min(max,Math.max(min,n));
 const stat=(max)=>({min:0,max,value:max,baseRange:max});
 export function createStats(){
@@ -160,7 +160,7 @@ export function nudgeEnemy(enemy,room,aim,rx,ry,amount=NORMAL_KNOCKBACK){
 // Poise builds on successive hits. A stagger ends after 400ms; two seconds of immunity
 // follows it. Boar preserves its separate three-second armor and charge immunity.
 export const STAGGER_MS=400, STAGGER_IMMUNITY_MS=2000;
-export const STAGGER_RESISTANCE={boar:6,slime:3,mushroom:4,goblin:4,dartGoblin:3,sparrow:3,chicken:4,cow:6,mouse:3};
+export const STAGGER_RESISTANCE={boar:6,slime:3,mushroom:4,goblin:4,dartGoblin:3,sparrow:3,chicken:4,cow:6,mouse:3,dog:4,viking:5,bombMouse:3,knight:5,spear:4,crow:3,ghost:3,mage:3,shield:6,healer:3,spider:4};
 export function resolveStagger(enemy,kind,fx,now){
  const resistance=STAGGER_RESISTANCE[kind]??4;
  const blocked=enemy.phase==='hit'||now<(enemy.staggerUntil??0)||(kind==='boar'&&(enemy.phase==='charge'||enemy.armorMs>0));
