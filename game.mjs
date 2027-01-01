@@ -1,5 +1,5 @@
 import {createBoar,advanceBoar,drawBoarWarning,drawBoar,receiveBoarStrike} from './boar.mjs?v=14';
-import {createStats,advanceStats,damagePlayer,cameraShake,payCharge,dashHitsPlayer,drawHUD,STRIKE_DAMAGE,strikeDamage,createDamageNumber,advanceDamageNumbers,drawDamageNumbers} from './combat.mjs?v=14';
+import {createStats,advanceStats,damagePlayer,cameraShake,payCharge,dashHitsPlayer,drawHUD,STRIKE_DAMAGE,strikeDamage,createDamageNumber,advanceDamageNumbers,drawDamageNumbers} from './combat.mjs?v=16';
 export const WIDTH=960, HEIGHT=600, DRAW_WIDTH=96*.9, DRAW_HEIGHT=160*.9, SPEED=215*1.3;
 export const VIEW_RANGE=1.3, VIEW_ZOOM=1/VIEW_RANGE;
 export const IDLE_FRAME_MS=420, WALK_FRAME_MS=115, WALK_ORDER=[2,3,2,4];

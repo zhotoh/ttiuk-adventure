@@ -17,7 +17,7 @@ export function setStat(stats,key,{min,max,value}={}){
  const change=s.value-previous;
  if(change){
   const slot=stats.deltas[key][change>0?'plus':'minus'];
-  slot.amount=(slot.ms>0?slot.amount:0)+Math.abs(change);slot.ms=HUD_DELTA_MS;
+  slot.amount=(slot.ms>HUD_DELTA_MS-650?slot.amount:0)+Math.abs(change);slot.ms=HUD_DELTA_MS;
  }
  return s;
 }
