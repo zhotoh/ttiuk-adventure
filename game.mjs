@@ -1,4 +1,4 @@
-export const WIDTH=960, HEIGHT=600, DRAW_WIDTH=96*.9, DRAW_HEIGHT=160*.9, SPEED=215;
+export const WIDTH=960, HEIGHT=600, DRAW_WIDTH=96*.9, DRAW_HEIGHT=160*.9, SPEED=215*1.3;
 export const IDLE_FRAME_MS=420, WALK_FRAME_MS=115, WALK_ORDER=[2,3,2,4];
 export const FRAME_NAMES=['idle-1','idle-2','walk-neutral','walk-a','walk-b'];
 const KEYS=new Set(['KeyW','KeyA','KeyS','KeyD']);
@@ -23,7 +23,7 @@ export function createPlayer(){
 export function createGame(){
  const player=createPlayer();
  return {player,room:'start',camera:{x:player.x,y:player.y-DRAW_HEIGHT/2},
-  chest:{phase:'closed',elapsed:0},armed:false,attack:null,heldThird:null,effects:[],recovery:0,pending:[],combo:0,lastClick:-Infinity,clock:0};
+  chest:{phase:'closed',elapsed:0},armed:false,attack:null,heldThird:null,buttonHeld:false,autoChain:false,pointer:null,effects:[],recovery:0,pending:[],combo:0,lastClick:-Infinity,clock:0};
 }
 export function pressKey(p,keys,code){
  if(!KEYS.has(code))return false;
@@ -100,6 +100,7 @@ export function pointerTarget(g,rect,clientX,clientY){
   y:(clientY-rect.top)*HEIGHT/rect.height-Math.round(HEIGHT/2-g.camera.y)};
 }
 function startAttack(g,stage,aim=aimFromTarget(g.player),charge=null){
+ if(charge?.aim)aim=charge.aim;
  g.attack={stage,aim,facing:aim.facing,elapsed:0,duration:ATTACK_DURATION[stage-1],effectSpawned:false,charge};
 }
 export function clickGame(g,now=g.clock,target=null,holdThird=false){
@@ -116,10 +117,39 @@ export function clickGame(g,now=g.clock,target=null,holdThird=false){
  const stage=now-g.lastClick>=COMBO_WINDOW?1:(g.combo%3)+1;
  g.combo=stage;g.lastClick=now;
  const aim=aimFromTarget(g.player,target);
- const charge=holdThird&&stage===3?{pressedAt:now,released:false,charged:false}:null;
+ const charge=holdThird&&stage===3?{pressedAt:now,released:false,charged:false,aim}:null;
  if(charge)g.heldThird=charge;
  if(g.attack||g.recovery>0)g.pending.push({stage,aim,charge});else startAttack(g,stage,aim,charge);
  return 'attack-'+stage;
+}
+export function updatePointerAim(g,target){
+ g.pointer=target;
+ const charge=g.heldThird;
+ if(!charge||charge.released||!target)return;
+ charge.aim=aimFromTarget(g.player,target);
+ if(g.attack?.charge===charge){
+  g.attack.aim=charge.aim;g.attack.facing=charge.aim.facing;
+ }
+}
+export function beginPointerAttack(g,now=g.clock,target=null){
+ if(g.buttonHeld)return 'holding';
+ g.buttonHeld=true;g.autoChain=false;g.pointer=target;
+ const result=clickGame(g,now,target,true);
+ g.autoChain=result.startsWith('attack-');
+ return result;
+}
+export function endPointerAttack(g,now=g.clock,target=null,cancelled=false){
+ if(target)updatePointerAim(g,target);
+ g.buttonHeld=false;g.autoChain=false;
+ return releaseAttack(g,now,cancelled);
+}
+function continueHeldCombo(g,finishedStage,now){
+ if(!g.buttonHeld||!g.autoChain||finishedStage>=3)return;
+ const stage=finishedStage+1,aim=aimFromTarget(g.player,g.pointer);
+ const charge=stage===3?{pressedAt:now,released:false,charged:false,aim}:null;
+ if(charge)g.heldThird=charge;
+ g.combo=stage;g.lastClick=now;
+ startAttack(g,stage,aim,charge);
 }
 export function releaseAttack(g,now=g.clock,cancelled=false){
  const charge=g.heldThird;if(!charge)return false;
@@ -129,7 +159,7 @@ export function releaseAttack(g,now=g.clock,cancelled=false){
  g.lastClick=now;
  return charge.charged;
 }
-export function advanceGame(g,keys,dt){
+export function advanceGame(g,keys,dt,now=g.clock+dt*1000){
  g.clock+=dt*1000;
  for(const fx of g.effects)fx.elapsed+=dt*1000;
  g.effects=g.effects.filter(fx=>fx.elapsed<fx.duration);
@@ -154,10 +184,11 @@ export function advanceGame(g,keys,dt){
    a.effectSpawned=true;
   }
   if(g.attack.elapsed>=g.attack.duration){
-   const finishing=g.attack.stage===3;
+   const finishedStage=g.attack.stage,finishing=finishedStage===3;
    g.attack=null;
    if(finishing)g.recovery=FINISHER_RECOVERY_MS;
    else if(g.pending.length){const next=g.pending.shift();startAttack(g,next.stage,next.aim,next.charge);}
+   else continueHeldCombo(g,finishedStage,now);
   }
  } else if(g.recovery>0){
   g.recovery=Math.max(0,g.recovery-dt*1000);
@@ -182,8 +213,8 @@ export function swingPose(stage,t){
  return {x,y,angle,tip:{x:x+Math.sin(angle)*SWORD_PIVOT_OFFSET,y:y-Math.cos(angle)*SWORD_PIVOT_OFFSET}};
 }
 // Normal attacks revert to their pre-1.4x scale.
- // Charged third uses the V6 third-strike size multiplied by 1.8.
-export const slashScale=(stage,charged=false)=>stage===3?(charged?1.28*1.4*1.8:1.28):1.10;
+ // Fully charged is exactly 1.25 times the ordinary third strike.
+export const slashScale=(stage,charged=false)=>stage===3?(charged?1.28*1.25:1.28):1.10;
 const halfFrameWidth=stage=>stage===3?66:42;
 export function swordReach(stage){
  let max=0;
@@ -279,15 +310,31 @@ function boot(){
  const g=createGame(),keys=new Set();
  window.addEventListener('keydown',e=>{if(e.ctrlKey||e.metaKey||e.altKey)return;if(pressKey(g.player,keys,e.code))e.preventDefault();});
  window.addEventListener('keyup',e=>{if(releaseKey(g.player,keys,e.code))e.preventDefault();});
- window.addEventListener('blur',()=>{keys.clear();releaseAttack(g,performance.now(),true);});
- document.addEventListener('visibilitychange',()=>{if(document.hidden){keys.clear();releaseAttack(g,performance.now(),true);}});
+ let point=null,activePointer=null;
+ const worldTarget=()=>point?pointerTarget(g,canvas.getBoundingClientRect(),point.x,point.y):null;
+ const end=(e,cancelled=false)=>{
+  if(e&&activePointer!==null&&e.pointerId!==activePointer)return;
+  if(e&&Number.isFinite(e.clientX)&&Number.isFinite(e.clientY))point={x:e.clientX,y:e.clientY};
+  endPointerAttack(g,performance.now(),worldTarget(),cancelled);
+  activePointer=null;
+ };
+ window.addEventListener('blur',()=>{keys.clear();end(null,true);});
+ document.addEventListener('visibilitychange',()=>{if(document.hidden){keys.clear();end(null,true);}});
  canvas.addEventListener('pointerdown',e=>{if(e.button===0){
-  e.preventDefault();clickGame(g,performance.now(),pointerTarget(g,canvas.getBoundingClientRect(),e.clientX,e.clientY),true);
-  if(g.heldThird&&canvas.setPointerCapture)canvas.setPointerCapture(e.pointerId);
+  e.preventDefault();
+  if(activePointer!==null)return;
+  activePointer=e.pointerId;point={x:e.clientX,y:e.clientY};
+  const result=beginPointerAttack(g,performance.now(),worldTarget());
+  if(result.startsWith('attack-')&&canvas.setPointerCapture)canvas.setPointerCapture(e.pointerId);
  }});
- window.addEventListener('pointerup',e=>{if(e.button===0)releaseAttack(g,performance.now());});
- window.addEventListener('pointercancel',()=>releaseAttack(g,performance.now(),true));
- canvas.addEventListener('lostpointercapture',()=>{if(g.heldThird)releaseAttack(g,performance.now(),true);});
+ window.addEventListener('pointermove',e=>{
+  if(activePointer===null||e.pointerId!==activePointer)return;
+  point={x:e.clientX,y:e.clientY};
+  updatePointerAim(g,worldTarget());
+ });
+ window.addEventListener('pointerup',e=>{if(e.button===0&&activePointer!==null)end(e);});
+ window.addEventListener('pointercancel',e=>{if(activePointer!==null)end(e,true);});
+ canvas.addEventListener('lostpointercapture',e=>{if(activePointer!==null&&g.buttonHeld)end(e,true);});
  const names=[...FRAME_NAMES,'room-square','room-rect','wall-h','wall-v','chests','question','sword','slashes'];
  Promise.all(names.map(name=>new Promise((resolve,reject)=>{
   const im=new Image();im.onload=()=>resolve([name,im]);im.onerror=()=>reject(name);
@@ -296,7 +343,8 @@ function boot(){
   const imgs=Object.fromEntries(entries);let prev=null,lastStatus='';
   function tick(time){
    const dt=prev===null?0:Math.min((time-prev)/1000,.05);prev=time;
-   advanceGame(g,keys,dt);render(ctx,imgs,g);
+   if(g.buttonHeld&&point)updatePointerAim(g,worldTarget());
+   advanceGame(g,keys,dt,time);render(ctx,imgs,g);
    const msg=g.chest.phase==='opening'?'보물상자를 여는 중…':g.armed?(g.heldThird?'3타 차징 중 · 마우스를 놓아 발동':'좌클릭 · 검 공격'):g.chest.phase==='loot'&&nearChest(g)?'좌클릭 · 검 장착':showQuestion(g)?'좌클릭 · 상자 열기':'W A S D · 이동';
    if(msg!==lastStatus){status.textContent=msg;lastStatus=msg;}
    requestAnimationFrame(tick);
