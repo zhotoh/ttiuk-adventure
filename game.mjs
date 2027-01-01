@@ -1,5 +1,5 @@
-import {createBoar,advanceBoar,drawBoarWarning,drawBoar,receiveBoarStrike} from './boar.mjs?v=13';
-import {createStats,advanceStats,damagePlayer,cameraShake,payCharge,dashHitsPlayer,drawHUD,STAT_KEYS} from './combat.mjs?v=13';
+import {createBoar,advanceBoar,drawBoarWarning,drawBoar,receiveBoarStrike} from './boar.mjs?v=14';
+import {createStats,advanceStats,damagePlayer,cameraShake,payCharge,dashHitsPlayer,drawHUD,STRIKE_DAMAGE,strikeDamage,createDamageNumber,advanceDamageNumbers,drawDamageNumbers} from './combat.mjs?v=14';
 export const WIDTH=960, HEIGHT=600, DRAW_WIDTH=96*.9, DRAW_HEIGHT=160*.9, SPEED=215*1.3;
 export const VIEW_RANGE=1.3, VIEW_ZOOM=1/VIEW_RANGE;
 export const IDLE_FRAME_MS=420, WALK_FRAME_MS=115, WALK_ORDER=[2,3,2,4];
@@ -26,7 +26,7 @@ export function createPlayer(){
 export function createGame(){
  const player=createPlayer();
  return {player,stats:createStats(),room:'start',boar:createBoar(),camera:{x:player.x,y:player.y-DRAW_HEIGHT/2},
-  chest:{phase:'closed',elapsed:0},armed:false,attack:null,heldThird:null,buttonHeld:false,autoChain:false,pointer:null,effects:[],recovery:0,pending:[],combo:0,lastClick:-Infinity,clock:0};
+  chest:{phase:'closed',elapsed:0},armed:false,attack:null,heldThird:null,buttonHeld:false,autoChain:false,pointer:null,effects:[],damageNumbers:[],recovery:0,pending:[],combo:0,lastClick:-Infinity,clock:0};
 }
 export function pressKey(p,keys,code){
  if(!KEYS.has(code))return false;
@@ -188,6 +188,7 @@ export function releaseAttack(g,now=g.clock,cancelled=false){
 }
 export function advanceGame(g,keys,dt,now=g.clock+dt*1000){
  g.clock+=dt*1000;
+ g.damageNumbers=advanceDamageNumbers(g.damageNumbers,dt);
  advanceStats(g.stats,dt);payCharge(g.stats,g.heldThird,now);
  if(g.heldThird&&!g.heldThird.released&&now-g.heldThird.pressedAt>=THIRD_CANCEL_MS)cancelThird(g);
  for(const fx of g.effects)fx.elapsed+=dt*1000;
@@ -230,9 +231,10 @@ export function advanceGame(g,keys,dt,now=g.clock+dt*1000){
    b.playerHit=true;damagePlayer(g.stats,3);
   }
   for(const fx of g.effects){
-   if(fx.room!=='field'||fx.boarHit||!slashHitsBoar(fx,g.boar))continue;
+   if(b.phase==='dead'||fx.room!=='field'||fx.boarHit||!slashHitsBoar(fx,b))continue;
    fx.boarHit=true;
-   receiveBoarStrike(b,ROOMS.field,p,fx);
+   const damage=receiveBoarStrike(b,ROOMS.field,p,fx,strikeDamage(fx));
+   if(damage>0)g.damageNumbers.push(createDamageNumber(g.room,b.x,b.y-100,damage));
   }
  }
  const ease=1-Math.exp(-dt*8);
@@ -367,7 +369,7 @@ function render(ctx,imgs,g){
   if(g.boar.y<=g.player.y){drawBoar(ctx,imgs,g.boar);drawPig(ctx,imgs,g);}
   else {drawPig(ctx,imgs,g);drawBoar(ctx,imgs,g.boar);}
  } else {if(g.room==='start')drawChest(ctx,imgs,g);drawPig(ctx,imgs,g);}
- drawOriginalSlashes(ctx,imgs,g);
+ drawOriginalSlashes(ctx,imgs,g);drawDamageNumbers(ctx,g.damageNumbers,g.room);
  ctx.restore();drawHUD(ctx,imgs,g.stats);
 }
 function boot(){
@@ -407,7 +409,7 @@ function boot(){
  }))).then(entries=>{
   const imgs=Object.fromEntries(entries);let prev=null,lastStatus='';
   // Cache the red-tinted sprites once; no per-frame canvas allocation.
-  for(const name of FRAME_NAMES){
+  for(const name of [...FRAME_NAMES,'boar']){
    const img=imgs[name],c=document.createElement('canvas');c.width=img.width;c.height=img.height;
    const t=c.getContext('2d');t.drawImage(img,0,0);t.globalCompositeOperation='source-atop';
    t.fillStyle='rgba(228,40,32,.48)';t.fillRect(0,0,c.width,c.height);imgs[name+'-hurt']=c;

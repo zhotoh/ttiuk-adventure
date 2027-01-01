@@ -2,12 +2,11 @@
 export const BOAR_SPEED=710, BOAR_STUN_MS=2000, BOAR_PREP_MS=1000;
 // One field-space tile is 96 world pixels (roughly one character width).
 export const BOAR_DASH_MAX=96*6, BOAR_HIT_MS=200, BOAR_KNOCKBACK=12;
-export const BOAR_STREAK_MS=2000, BOAR_STREAK_GAP=850, BOAR_FINISHER_ARMOR_MS=3000;
-const FORCED_DASH_ARMOR_MS=BOAR_PREP_MS+1000*BOAR_DASH_MAX/BOAR_SPEED+80;
+export const BOAR_MAX_HP=18, BOAR_FINISHER_ARMOR_MS=3000;
 const FOOT_R=25, BODY_RX=55, BODY_RY=28;
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 export function createBoar(){
- return {x:660,y:365,phase:'idle',elapsed:0,face:-1,dx:-1,dy:0,path:null,remaining:0,hitWall:false,armorMs:0,hitChainMs:0,sinceHitMs:Infinity,playerHit:false};
+ return {x:660,y:365,phase:'idle',elapsed:0,face:-1,dx:-1,dy:0,path:null,remaining:0,hitWall:false,armorMs:0,hp:BOAR_MAX_HP,maxHp:BOAR_MAX_HP,flashMs:0,prepAfterHit:false,playerHit:false};
 }
 export function boarBoundaryPath(boar,room,dx,dy){
  const n=Math.hypot(dx,dy)||1;dx/=n;dy/=n;
@@ -44,7 +43,7 @@ function finishDash(boar){
  boar.hitWall=boar.path.wall;
  boar.phase=boar.hitWall?'impact':'recover';
 }
-// Hit interrupts stun (including the impact transition), preparation and charge.
+// A finisher's brief impact reaction, never used to stop an active dash.
 export function hitBoar(boar,room,dx,dy){
  const n=Math.hypot(dx,dy)||1;dx/=n;dy/=n;
  const minX=room.wall.left+BODY_RX,maxX=room.w-room.wall.right-BODY_RX;
@@ -53,40 +52,38 @@ export function hitBoar(boar,room,dx,dy){
  boar.hitTo={x:clamp(boar.x+dx*BOAR_KNOCKBACK,minX,maxX),y:clamp(boar.y+dy*BOAR_KNOCKBACK,minY,maxY)};
  boar.phase='hit';boar.elapsed=0;boar.hitWall=false;boar.remaining=0;boar.path=null;
 }
-function forceBoarCharge(boar,room,player,armorMs){
- beginBoarPrep(boar,room,player);boar.armorMs=armorMs;boar.hitChainMs=0;boar.sinceHitMs=Infinity;
-}
-// While protected, additional hits cannot reset the charge or its timer.
-export function receiveBoarStrike(boar,room,player,fx){
- if(boar.armorMs>0)return false;
- if(fx.stage===3){
-  forceBoarCharge(boar,room,player,BOAR_FINISHER_ARMOR_MS);
-  return true;
+// Damage always applies, even during stagger resistance or an active dash.
+export function receiveBoarStrike(boar,room,player,fx,damage){
+ if(boar.phase==='dead'||boar.hp<=0)return 0;
+ const dealt=Math.min(boar.hp,Math.max(0,damage));if(!dealt)return 0;
+ boar.hp-=dealt;boar.flashMs=BOAR_HIT_MS;
+ if(boar.hp<=0){
+  boar.phase='dead';boar.path=null;boar.remaining=0;boar.elapsed=0;return dealt;
  }
- if(boar.sinceHitMs>BOAR_STREAK_GAP)boar.hitChainMs=0;
- boar.sinceHitMs=0;
- hitBoar(boar,room,fx.aim.x,fx.aim.y);return true;
+ if(fx.stage===3){
+  // Only a third strike can stagger; charge and protective window never stop.
+  if(boar.phase!=='charge'&&boar.armorMs<=0){
+   hitBoar(boar,room,fx.aim.x,fx.aim.y);boar.prepAfterHit=true;
+  }
+  boar.armorMs=Math.max(boar.armorMs,BOAR_FINISHER_ARMOR_MS);
+ }
+ return dealt;
 }
 export function advanceBoar(boar,room,player,dt){
+ if(boar.phase==='dead')return;
  const ms=dt*1000;
- boar.armorMs=Math.max(0,boar.armorMs-ms);
- if(boar.sinceHitMs<Infinity){
-  boar.sinceHitMs+=ms;
-  if(boar.sinceHitMs>BOAR_STREAK_GAP){boar.sinceHitMs=Infinity;boar.hitChainMs=0;}
-  else {
-   boar.hitChainMs+=ms;
-   if(boar.hitChainMs>=BOAR_STREAK_MS&&boar.armorMs<=0){
-    forceBoarCharge(boar,room,player,FORCED_DASH_ARMOR_MS);return;
-   }
-  }
- }
+ boar.armorMs=Math.max(0,boar.armorMs-ms);boar.flashMs=Math.max(0,boar.flashMs-ms);
  boar.elapsed+=dt*1000;
  switch(boar.phase){
   case 'hit': {
    const t=clamp(boar.elapsed/BOAR_HIT_MS,0,1),ease=1-(1-t)**2;
    boar.x=boar.hitFrom.x+(boar.hitTo.x-boar.hitFrom.x)*ease;
    boar.y=boar.hitFrom.y+(boar.hitTo.y-boar.hitFrom.y)*ease;
-   if(t>=1){boar.phase='recover';boar.elapsed=0;boar.hitFrom=null;boar.hitTo=null;}
+   if(t>=1){
+    boar.hitFrom=null;boar.hitTo=null;
+    if(boar.prepAfterHit){boar.prepAfterHit=false;beginBoarPrep(boar,room,player);}
+    else {boar.phase='recover';boar.elapsed=0;}
+   }
    break;
   }
   case 'idle':
@@ -94,7 +91,7 @@ export function advanceBoar(boar,room,player,dt){
    break;
   case 'prep':
    if(boar.elapsed>=BOAR_PREP_MS){
-    boar.phase='charge';boar.elapsed=0;boar.hitChainMs=0;boar.sinceHitMs=Infinity;
+    boar.phase='charge';boar.elapsed=0;
     if(boar.remaining<=.0001)finishDash(boar);
    }
    break;
@@ -147,6 +144,7 @@ export function drawBoarWarning(ctx,imgs,boar){
  ctx.restore();
 }
 export function drawBoar(ctx,imgs,boar){
+ if(boar.phase==='dead')return;
  const dash=boarDashFrame(boar);
  if(dash!==null){
   ctx.save();ctx.translate(Math.round(boar.x),Math.round(boar.y-56));
@@ -159,6 +157,9 @@ export function drawBoar(ctx,imgs,boar){
  ctx.save();ctx.translate(Math.round(boar.x),Math.round(boar.y));ctx.scale(-boar.face,1);
  const hit=boarHitFrame(boar);
  if(hit!==null)atlas(ctx,imgs['boar-hit'],hit,4,160,-87,-153,174,174);
- else atlas(ctx,imgs.boar,boarFrame(boar),6,160,-87,-153,174,174);
+ else {
+  const frame=boarFrame(boar);atlas(ctx,imgs.boar,frame,6,160,-87,-153,174,174);
+  if(boar.flashMs>0){ctx.globalAlpha=.6*Math.min(1,boar.flashMs/140);atlas(ctx,imgs['boar-hurt'],frame,6,160,-87,-153,174,174);}
+ }
  ctx.restore();
 }
