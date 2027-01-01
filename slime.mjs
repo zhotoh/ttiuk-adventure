@@ -1,6 +1,6 @@
 // Hop and bite use the supplied 6+6 sprite frames, preserving their baseline.
-export const SLIME_MAX_HP=7, SLIME_DAMAGE=1, SLIME_TOUCH=53, SLIME_JUMP_MS=650, SLIME_JUMP_DISTANCE=82;
-export const SLIME_ATTACK_FRAME_MS=90, SLIME_HIT_MS=200, SLIME_RECOVERY_MS=300;
+export const SLIME_MAX_HP=7, SLIME_DAMAGE=1, SLIME_TOUCH=53, SLIME_JUMP_MS=650, SLIME_JUMP_DISTANCE=82*.4;
+export const SLIME_ATTACK_FRAME_MS=90, SLIME_HIT_MS=200, SLIME_RECOVERY_MS=300, SLIME_LANDING_PAUSE_MS=300;
 const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
 const PLAYER_RADIUS=13,SLIME_RADIUS=27;
 export function createSlime(x=660,y=360){
@@ -29,7 +29,7 @@ export function advanceSlime(s,room,p,dt,onDamage=()=>{},onEffect=()=>{}){
  switch(s.phase){
   case 'idle':
    if(isTouching(s,p))startAttack(s,p);
-   else if(s.elapsed>=200)startHop(s,room,p);
+   else if(s.elapsed>=SLIME_LANDING_PAUSE_MS)startHop(s,room,p);
    break;
   case 'hop': {
    // Compress on the ground, move during takeoff/airborne/landing frames.

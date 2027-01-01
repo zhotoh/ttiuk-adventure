@@ -1,5 +1,6 @@
 import {createBoar,advanceBoar,drawBoarWarning,drawBoar,receiveBoarStrike} from './boar.mjs?v=14';
-import {createSlime,advanceSlime,receiveSlimeStrike,drawSlime,spawnEnemyEffect,advanceEnemyEffects,drawEnemyEffects} from './slime.mjs?v=17';
+import {createSlime,advanceSlime,receiveSlimeStrike,drawSlime,spawnEnemyEffect,advanceEnemyEffects,drawEnemyEffects} from './slime.mjs?v=19';
+import {INTRO_DIALOGUE,openDialogue,currentDialogue,advanceDialogue,drawDialogue} from './dialogue.mjs?v=19';
 import {createStats,advanceStats,damagePlayer,cameraShake,payCharge,dashHitsPlayer,drawHUD,STRIKE_DAMAGE,strikeDamage,createDamageNumber,advanceDamageNumbers,drawDamageNumbers} from './combat.mjs?v=17';
 export const WIDTH=960, HEIGHT=600, DRAW_WIDTH=96*.9, DRAW_HEIGHT=160*.9, SPEED=215*1.3;
 export const VIEW_RANGE=1.3, VIEW_ZOOM=1/VIEW_RANGE;
@@ -29,7 +30,7 @@ export function createPlayer(){
 }
 export function createGame(){
  const player=createPlayer();
- return {player,stats:createStats(),room:'start',boar:createBoar(),slime:createSlime(),enemyEffects:[],attackModifiers:{damage:1,speed:1},camera:{x:player.x,y:player.y-DRAW_HEIGHT/2},
+ return {player,dialogue:null,stats:createStats(),room:'start',boar:createBoar(),slime:createSlime(),enemyEffects:[],attackModifiers:{damage:1,speed:1},camera:{x:player.x,y:player.y-DRAW_HEIGHT/2},
   chest:{phase:'closed',elapsed:0},armed:false,attack:null,heldThird:null,buttonHeld:false,press:null,pointer:null,effects:[],damageNumbers:[],recovery:0,pending:[],combo:0,lastClick:-Infinity,clock:0};
 }
 export function pressKey(p,keys,code){
@@ -204,6 +205,7 @@ export function releaseAttack(g,now=g.clock,cancelled=false){
  return charge.charged;
 }
 export function advanceGame(g,keys,dt,now=g.clock+dt*1000){
+ if(g.dialogue)return;
  g.clock+=dt*1000;
  g.damageNumbers=advanceDamageNumbers(g.damageNumbers,dt);g.enemyEffects=advanceEnemyEffects(g.enemyEffects,dt);
  advanceStats(g.stats,dt);
@@ -411,12 +413,19 @@ function render(ctx,imgs,g){
   else {drawPig(ctx,imgs,g);drawSlime(ctx,imgs,g.slime);}
  } else {if(g.room==='start')drawChest(ctx,imgs,g);drawPig(ctx,imgs,g);}
  drawEnemyEffects(ctx,imgs,g.enemyEffects,g.room);drawOriginalSlashes(ctx,imgs,g);drawDamageNumbers(ctx,g.damageNumbers,g.room);
- ctx.restore();drawHUD(ctx,imgs,g.stats);
+ ctx.restore();drawHUD(ctx,imgs,g.stats);drawDialogue(ctx,imgs,g,WIDTH,HEIGHT);
 }
 function boot(){
  const canvas=document.querySelector('#game'),status=document.querySelector('#status'),ctx=canvas.getContext('2d');
- const g=createGame(),keys=new Set();
- window.addEventListener('keydown',e=>{if(e.ctrlKey||e.metaKey||e.altKey)return;if(pressKey(g.player,keys,e.code))e.preventDefault();});
+ const g=createGame(),keys=new Set();openDialogue(g,INTRO_DIALOGUE);
+ window.addEventListener('keydown',e=>{
+  if(e.ctrlKey||e.metaKey||e.altKey)return;
+  if(g.dialogue){
+   if(!e.repeat&&['Space','Enter','Escape'].includes(e.code)){keys.clear();advanceDialogue(g);}
+   e.preventDefault();return;
+  }
+  if(pressKey(g.player,keys,e.code))e.preventDefault();
+ });
  window.addEventListener('keyup',e=>{if(releaseKey(g.player,keys,e.code))e.preventDefault();});
  let point=null,activePointer=null;
  const worldTarget=()=>point?pointerTarget(g,canvas.getBoundingClientRect(),point.x,point.y):null;
@@ -430,6 +439,7 @@ function boot(){
  document.addEventListener('visibilitychange',()=>{if(document.hidden){keys.clear();end(null,true);}});
  canvas.addEventListener('pointerdown',e=>{if(e.button===0){
   e.preventDefault();
+  if(g.dialogue){keys.clear();advanceDialogue(g);return;}
   if(activePointer!==null)return;
   activePointer=e.pointerId;point={x:e.clientX,y:e.clientY};
   const result=beginPointerAttack(g,performance.now(),worldTarget());
@@ -443,10 +453,10 @@ function boot(){
  window.addEventListener('pointerup',e=>{if(e.button===0&&activePointer!==null)end(e);});
  window.addEventListener('pointercancel',e=>{if(activePointer!==null)end(e,true);});
  canvas.addEventListener('lostpointercapture',e=>{if(activePointer!==null&&g.buttonHeld)end(e,true);});
- const names=[...FRAME_NAMES,'room-square','room-rect','wall-h','wall-v','chests','question','sword','slashes','boar','boar-dash','boar-warning','boar-hit','hud-frame','hud-bars','boar-death','slime','slime-fx','slime-hit'];
+ const names=[...FRAME_NAMES,'room-square','room-rect','wall-h','wall-v','chests','question','sword','slashes','boar','boar-dash','boar-warning','boar-hit','hud-frame','hud-bars','boar-death','slime','slime-fx','slime-hit','portraits'];
  Promise.all(names.map(name=>new Promise((resolve,reject)=>{
   const im=new Image();im.onload=()=>resolve([name,im]);im.onerror=()=>reject(name);
-  im.src='./assets/'+name+(FRAME_NAMES.includes(name)?'.png?v=1':name==='slime'||name==='slime-fx'?'.webp?v=18':name==='slime-hit'||name==='boar-death'?'.webp?v=17':name.startsWith('hud-')?'.webp?v=13':name==='boar-hit'?'.webp?v=11':name.startsWith('boar')?'.webp?v=10':'.webp?v=2');
+  im.src='./assets/'+name+(FRAME_NAMES.includes(name)?'.png?v=1':name==='portraits'?'.webp?v=19':name==='slime'||name==='slime-fx'?'.webp?v=18':name==='slime-hit'||name==='boar-death'?'.webp?v=17':name.startsWith('hud-')?'.webp?v=13':name==='boar-hit'?'.webp?v=11':name.startsWith('boar')?'.webp?v=10':'.webp?v=2');
  }))).then(entries=>{
   const imgs=Object.fromEntries(entries);let prev=null,lastStatus='';
   // Cache the red-tinted sprites once; no per-frame canvas allocation.
@@ -459,7 +469,8 @@ function boot(){
    const dt=prev===null?0:Math.min((time-prev)/1000,.05);prev=time;
    if(point)updatePointerAim(g,worldTarget());
    advanceGame(g,keys,dt,time);render(ctx,imgs,g);
-   const msg=g.chest.phase==='opening'?'보물상자를 여는 중…':g.armed?(g.heldThird?'차징 중 · 마우스를 놓아 발동':'좌클릭 · 검 공격'):g.chest.phase==='loot'&&nearChest(g)?'좌클릭 · 검 장착':showQuestion(g)?'좌클릭 · 상자 열기':'W A S D · 이동';
+   const line=currentDialogue(g);
+   const msg=line?line.speaker+' · '+line.text+' · 클릭 또는 Enter로 계속':g.chest.phase==='opening'?'보물상자를 여는 중…':g.armed?(g.heldThird?'차징 중 · 마우스를 놓아 발동':'좌클릭 · 검 공격'):g.chest.phase==='loot'&&nearChest(g)?'좌클릭 · 검 장착':showQuestion(g)?'좌클릭 · 상자 열기':'W A S D · 이동';
    const values=g.stats;
    const full=msg+' · 체력 '+values.health.value+'/'+values.health.max+' · 보호막 '+values.shield.value+'/'+values.shield.max+' · 마나 '+values.mana.value+'/'+values.mana.max;
    if(full!==lastStatus){status.textContent=full;lastStatus=full;}
