@@ -1,6 +1,6 @@
 // Hop and bite use the supplied 6+6 sprite frames, preserving their baseline.
 export const SLIME_MAX_HP=7, SLIME_DAMAGE=1, SLIME_TOUCH=53, SLIME_JUMP_MS=650, SLIME_JUMP_DISTANCE=82*.4;
-export const SLIME_ATTACK_FRAME_MS=90, SLIME_HIT_MS=200, SLIME_RECOVERY_MS=300, SLIME_LANDING_PAUSE_MS=700;
+export const SLIME_ATTACK_FRAME_MS=90, SLIME_HIT_MS=200, SLIME_RECOVERY_MS=300, SLIME_LANDING_PAUSE_MS=700, SLIME_CONTACT_WAIT_MS=700;
 const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
 const PLAYER_RADIUS=13,SLIME_RADIUS=27;
 export function createSlime(x=660,y=360){
@@ -13,6 +13,7 @@ function clampPosition(x,y,room){
  return {x:clamp(x,room.wall.left+SLIME_RADIUS,room.w-room.wall.right-SLIME_RADIUS),
          y:clamp(y,room.wall.top+SLIME_RADIUS,room.h-room.wall.bottom-SLIME_RADIUS)};
 }
+function beginContactWait(s,p){facePlayer(s,p);s.phase='windup';s.elapsed=0;}
 function startAttack(s,p){
  facePlayer(s,p);s.phase='attack';s.elapsed=0;s.attackResolved=false;
 }
@@ -28,22 +29,25 @@ export function advanceSlime(s,room,p,dt,onDamage=()=>{},onEffect=()=>{}){
  const ms=dt*1000;s.flashMs=Math.max(0,s.flashMs-ms);s.elapsed+=ms;
  switch(s.phase){
   case 'idle':
-   if(isTouching(s,p))startAttack(s,p);
+   if(isTouching(s,p))beginContactWait(s,p);
    else if(s.elapsed>=SLIME_LANDING_PAUSE_MS)startHop(s,room,p);
    break;
   case 'hop': {
    // Compress on the ground, move during takeoff/airborne/landing frames.
    if(!s.tookOff&&s.elapsed>=SLIME_JUMP_MS/3){
-    s.tookOff=true;
+    s.tookOff=true;onEffect('slime-hop',s.x,s.y);
    }
    const t=clamp((s.elapsed-SLIME_JUMP_MS/3)/(SLIME_JUMP_MS*.5),0,1);
    s.x=s.from.x+(s.to.x-s.from.x)*t;s.y=s.from.y+(s.to.y-s.from.y)*t;
    if(s.elapsed>=SLIME_JUMP_MS){
-    onEffect('slime-hop',s.x,s.y);
-    if(isTouching(s,p))startAttack(s,p);else {s.phase='idle';s.elapsed=0;}
+    if(isTouching(s,p))beginContactWait(s,p);else {s.phase='idle';s.elapsed=0;}
    }
    break;
   }
+  case 'windup':
+   if(!isTouching(s,p)){s.phase='idle';s.elapsed=0;}
+   else {facePlayer(s,p);if(s.elapsed>=SLIME_CONTACT_WAIT_MS)startAttack(s,p);}
+   break;
   case 'attack':
    // A single impact on frame 4; a player who steps away before it lands is safe.
    if(!s.attackResolved&&s.elapsed>=3*SLIME_ATTACK_FRAME_MS){
@@ -54,7 +58,7 @@ export function advanceSlime(s,room,p,dt,onDamage=()=>{},onEffect=()=>{}){
    break;
   case 'recover':
    if(s.elapsed>=SLIME_RECOVERY_MS){
-    if(isTouching(s,p))startAttack(s,p);else startHop(s,room,p);
+    if(isTouching(s,p))beginContactWait(s,p);else startHop(s,room,p);
    }
    break;
   case 'hit': {
@@ -102,7 +106,7 @@ export function advanceEnemyEffects(effects,dt){
 }
 export function drawEnemyEffects(ctx,imgs,effects,room){
  for(const fx of effects){
-  if(fx.room!==room||fx.elapsed>=fx.duration)continue;
+  if(fx.kind==='goblin-swing'||fx.room!==room||fx.elapsed>=fx.duration)continue;
   const n=fx.kind==='boar-death'?8:fx.kind==='mushroom-death'?4:fx.kind==='poison-splash'?5:6,i=Math.min(n-1,Math.floor(fx.elapsed/fx.duration*n));
   const x=Math.round(fx.x),y=Math.round(fx.y);
   if(fx.kind==='boar-death')cell(ctx,imgs['boar-death'],i,4,160,x-100,y-175,200,200);
