@@ -1,6 +1,6 @@
 // Hop and bite use the supplied 6+6 sprite frames, preserving their baseline.
 export const SLIME_MAX_HP=7, SLIME_DAMAGE=1, SLIME_TOUCH=53, SLIME_JUMP_MS=650, SLIME_JUMP_DISTANCE=82*.4;
-export const SLIME_ATTACK_FRAME_MS=90, SLIME_HIT_MS=200, SLIME_RECOVERY_MS=300, SLIME_LANDING_PAUSE_MS=300;
+export const SLIME_ATTACK_FRAME_MS=90, SLIME_HIT_MS=200, SLIME_RECOVERY_MS=300, SLIME_LANDING_PAUSE_MS=700;
 const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
 const PLAYER_RADIUS=13,SLIME_RADIUS=27;
 export function createSlime(x=660,y=360){
@@ -34,7 +34,7 @@ export function advanceSlime(s,room,p,dt,onDamage=()=>{},onEffect=()=>{}){
   case 'hop': {
    // Compress on the ground, move during takeoff/airborne/landing frames.
    if(!s.tookOff&&s.elapsed>=SLIME_JUMP_MS/3){
-    s.tookOff=true;onEffect('slime-hop',s.x,s.y);
+    s.tookOff=true;
    }
    const t=clamp((s.elapsed-SLIME_JUMP_MS/3)/(SLIME_JUMP_MS*.5),0,1);
    s.x=s.from.x+(s.to.x-s.from.x)*t;s.y=s.from.y+(s.to.y-s.from.y)*t;
@@ -94,7 +94,7 @@ export function drawSlime(ctx,imgs,s){
  ctx.restore();
 }
 export function spawnEnemyEffect(room,kind,x,y){
- return {room,kind,x,y,elapsed:0,duration:kind==='slime-hop'?300:500};
+ return {room,kind,x,y,elapsed:0,duration:kind==='slime-hop'?150:kind==='poison-splash'?250:500};
 }
 export function advanceEnemyEffects(effects,dt){
  for(const fx of effects)fx.elapsed+=dt*1000;
@@ -103,9 +103,12 @@ export function advanceEnemyEffects(effects,dt){
 export function drawEnemyEffects(ctx,imgs,effects,room){
  for(const fx of effects){
   if(fx.room!==room||fx.elapsed>=fx.duration)continue;
-  const n=fx.kind==='boar-death'?8:6,i=Math.min(n-1,Math.floor(fx.elapsed/fx.duration*n));
+  const n=fx.kind==='boar-death'?8:fx.kind==='mushroom-death'?4:fx.kind==='poison-splash'?5:6,i=Math.min(n-1,Math.floor(fx.elapsed/fx.duration*n));
   const x=Math.round(fx.x),y=Math.round(fx.y);
   if(fx.kind==='boar-death')cell(ctx,imgs['boar-death'],i,4,160,x-100,y-175,200,200);
-  else cell(ctx,imgs['slime-fx'],i+(fx.kind==='slime-death'?6:0),6,128,x-60,y-98,120,120);
+  else if(fx.kind==='mushroom-death')cell(ctx,imgs.mushroom,12+i,4,128,x-60,y-111,120,120);
+  else if(fx.kind==='poison-splash')cell(ctx,imgs['poison-fx'],5+i,5,128,x-45,y-67,90,90);
+  else if(fx.kind==='slime-hop')cell(ctx,imgs['slime-fx'],i,6,128,x-42,y-68,84,84);
+  else cell(ctx,imgs['slime-fx'],i+6,6,128,x-60,y-98,120,120);
  }
 }

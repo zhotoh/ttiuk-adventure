@@ -1,10 +1,11 @@
 // Integer gameplay resources; max/min and current can be updated independently.
 export const STAT_KEYS=['health','shield','mana'];
 export const SHIELD_REGEN_DELAY_MS=4000, SHIELD_REGEN_INTERVAL_MS=1000, HUD_DELTA_MS=1100;
+export const FULL_CHARGE_KILL_MANA=15, POISON_TICK_MS=1000;
 const clamp=(n,min,max)=>Math.min(max,Math.max(min,n));
 const stat=(max)=>({min:0,max,value:max,baseRange:max});
 export function createStats(){
- return {health:stat(6),shield:stat(5),mana:stat(100),manaTick:0,hurtMs:0,shieldNext:SHIELD_REGEN_DELAY_MS,
+ return {health:stat(6),shield:stat(5),mana:stat(100),manaTick:0,hurtMs:0,shieldNext:SHIELD_REGEN_DELAY_MS,poison:[],
   deltas:Object.fromEntries(STAT_KEYS.map(key=>[key,{plus:{amount:0,ms:0},minus:{amount:0,ms:0}}]))};
 }
 export function setStat(stats,key,{min,max,value}={}){
@@ -39,6 +40,22 @@ export function advanceStats(stats,dt){
  stats.manaTick+=ms;
  const ticks=Math.floor((stats.manaTick+1e-6)/1000);
  if(ticks>0){stats.manaTick=Math.max(0,stats.manaTick-ticks*1000);setStat(stats,'mana',{value:stats.mana.value+ticks});}
+ for(const poison of stats.poison){
+  poison.next-=ms;
+  while(poison.remaining>0&&poison.next<=1e-6){
+   damagePlayer(stats,1);poison.remaining--;poison.next+=POISON_TICK_MS;
+  }
+ }
+ stats.poison=stats.poison.filter(poison=>poison.remaining>0);
+}
+export function applyPoison(stats,ticks=3){
+ if(ticks>0)stats.poison.push({remaining:ticks,next:POISON_TICK_MS});
+}
+export function awardChargedKill(stats,fx){
+ if(fx.stage!==3||!fx.charged)return 0;
+ const before=stats.mana.value;
+ setStat(stats,'mana',{value:before+FULL_CHARGE_KILL_MANA});
+ return stats.mana.value-before;
 }
 export const PLAYER_HURT_MS=260;
 export function damagePlayer(stats,amount){

@@ -1,7 +1,8 @@
 import {createBoar,advanceBoar,drawBoarWarning,drawBoar,receiveBoarStrike} from './boar.mjs?v=14';
-import {createSlime,advanceSlime,receiveSlimeStrike,drawSlime,spawnEnemyEffect,advanceEnemyEffects,drawEnemyEffects} from './slime.mjs?v=19';
+import {createSlime,advanceSlime,receiveSlimeStrike,drawSlime,spawnEnemyEffect,advanceEnemyEffects,drawEnemyEffects} from './slime.mjs?v=22';
+import {createMushroom,advanceMushroom,receiveMushroomStrike,advancePoisonShots,drawMushroom,drawPoisonShots} from './mushroom.mjs?v=21';
 import {INTRO_DIALOGUE,openDialogue,currentDialogue,advanceDialogue,drawDialogue} from './dialogue.mjs?v=19';
-import {createStats,advanceStats,damagePlayer,cameraShake,payCharge,dashHitsPlayer,drawHUD,STRIKE_DAMAGE,strikeDamage,createDamageNumber,advanceDamageNumbers,drawDamageNumbers} from './combat.mjs?v=17';
+import {createStats,advanceStats,damagePlayer,cameraShake,payCharge,dashHitsPlayer,drawHUD,applyPoison,awardChargedKill,strikeDamage,createDamageNumber,advanceDamageNumbers,drawDamageNumbers} from './combat.mjs?v=21';
 export const WIDTH=960, HEIGHT=600, DRAW_WIDTH=96*.9, DRAW_HEIGHT=160*.9, SPEED=215*1.3;
 export const VIEW_RANGE=1.3, VIEW_ZOOM=1/VIEW_RANGE;
 export const IDLE_FRAME_MS=420, WALK_FRAME_MS=115, WALK_ORDER=[2,3,2,4];
@@ -16,7 +17,10 @@ export const ROOMS={
  field:{w:1320,h:800,asset:'room-rect',north:'slime-field',south:'start',west:null,east:null,
   openings:{north:[.463,.537],south:[.463,.537],west:[.439,.562],east:[.439,.562]},
   wall:{left:29,right:29,top:43,bottom:43}},
- 'slime-field':{w:1320,h:800,asset:'room-rect',north:null,south:'field',west:null,east:null,
+ 'slime-field':{w:1320,h:800,asset:'room-rect',north:'mushroom-field',south:'field',west:null,east:null,
+  openings:{north:[.463,.537],south:[.463,.537],west:[.439,.562],east:[.439,.562]},
+  wall:{left:29,right:29,top:43,bottom:43}},
+ 'mushroom-field':{w:1320,h:800,asset:'room-rect',north:null,south:'slime-field',west:null,east:null,
   openings:{north:[.463,.537],south:[.463,.537],west:[.439,.562],east:[.439,.562]},
   wall:{left:29,right:29,top:43,bottom:43}}
 };
@@ -30,7 +34,7 @@ export function createPlayer(){
 }
 export function createGame(){
  const player=createPlayer();
- return {player,dialogue:null,stats:createStats(),room:'start',boar:createBoar(),slime:createSlime(),enemyEffects:[],attackModifiers:{damage:1,speed:1},camera:{x:player.x,y:player.y-DRAW_HEIGHT/2},
+ return {player,dialogue:null,stats:createStats(),room:'start',boar:createBoar(),slime:createSlime(),mushroom:createMushroom(),projectiles:[],enemyEffects:[],attackModifiers:{damage:1,speed:1},camera:{x:player.x,y:player.y-DRAW_HEIGHT/2},
   chest:{phase:'closed',elapsed:0},armed:false,attack:null,heldThird:null,buttonHeld:false,press:null,pointer:null,effects:[],damageNumbers:[],recovery:0,pending:[],combo:0,lastClick:-Infinity,clock:0};
 }
 export function pressKey(p,keys,code){
@@ -257,7 +261,7 @@ export function advanceGame(g,keys,dt,now=g.clock+dt*1000){
    const damage=receiveBoarStrike(b,ROOMS.field,p,fx,fx.damage??strikeDamage(fx));
    if(damage>0){
     g.damageNumbers.push(createDamageNumber(g.room,b.x,b.y-100,damage));
-    if(b.phase==='dead')g.enemyEffects.push(spawnEnemyEffect(g.room,'boar-death',b.x,b.y));
+    if(b.phase==='dead'){awardChargedKill(g.stats,fx);g.enemyEffects.push(spawnEnemyEffect(g.room,'boar-death',b.x,b.y));}
    }
   }
  }else if(g.room==='slime-field'){
@@ -269,10 +273,23 @@ export function advanceGame(g,keys,dt,now=g.clock+dt*1000){
    const damage=receiveSlimeStrike(b,r,fx,fx.damage??strikeDamage(fx));
    if(damage>0){
     g.damageNumbers.push(createDamageNumber(g.room,b.x,b.y-58,damage));
-    if(b.phase==='dead')g.enemyEffects.push(spawnEnemyEffect(g.room,'slime-death',b.x,b.y));
+    if(b.phase==='dead'){awardChargedKill(g.stats,fx);g.enemyEffects.push(spawnEnemyEffect(g.room,'slime-death',b.x,b.y));}
+   }
+  }
+ }else if(g.room==='mushroom-field'){
+  const m=g.mushroom,r=ROOMS[g.room];
+  advanceMushroom(m,g.room,p,dt,shot=>g.projectiles.push(shot));
+  for(const fx of g.effects){
+   if(m.phase==='dead'||fx.room!==g.room||fx.mushroomHit||!slashHitsMushroom(fx,m))continue;
+   fx.mushroomHit=true;
+   const damage=receiveMushroomStrike(m,fx,fx.damage??strikeDamage(fx));
+   if(damage>0){
+    g.damageNumbers.push(createDamageNumber(g.room,m.x,m.y-76,damage));
+    if(m.phase==='dead'){awardChargedKill(g.stats,fx);g.enemyEffects.push(spawnEnemyEffect(g.room,'mushroom-death',m.x,m.y));}
    }
   }
  }
+ g.projectiles=advancePoisonShots(g.projectiles,ROOMS,g.room,p,dt,d=>applyPoison(g.stats,d),(x,y)=>g.enemyEffects.push(spawnEnemyEffect(g.room,'poison-splash',x,y)));
  const ease=1-Math.exp(-dt*8);
  g.camera.x+=(p.x-g.camera.x)*ease;g.camera.y+=(p.y-DRAW_HEIGHT/2-g.camera.y)*ease;
 }
@@ -322,6 +339,10 @@ export function slashHitsBoar(fx,boar){
 export function slashHitsSlime(fx,slime){
  const x=slime.x-fx.x,y=slime.y-31-fx.y,forward=x*fx.aim.x+y*fx.aim.y,side=-x*fx.aim.y+y*fx.aim.x;
  return Math.abs(forward)<=halfFrameWidth(fx.stage)*fx.scale+27&&Math.abs(side)<=70*fx.scale+25;
+}
+export function slashHitsMushroom(fx,m){
+ const x=m.x-fx.x,y=m.y-39-fx.y,forward=x*fx.aim.x+y*fx.aim.y,side=-x*fx.aim.y+y*fx.aim.x;
+ return Math.abs(forward)<=halfFrameWidth(fx.stage)*fx.scale+30&&Math.abs(side)<=70*fx.scale+28;
 }
 export function effectFrame(fx){
  const seq=ATTACK_FRAMES[fx.stage-1];
@@ -411,8 +432,11 @@ function render(ctx,imgs,g){
  }else if(g.room==='slime-field'){
   if(g.slime.y<=g.player.y){drawSlime(ctx,imgs,g.slime);drawPig(ctx,imgs,g);}
   else {drawPig(ctx,imgs,g);drawSlime(ctx,imgs,g.slime);}
+ }else if(g.room==='mushroom-field'){
+  if(g.mushroom.y<=g.player.y){drawMushroom(ctx,imgs,g.mushroom);drawPig(ctx,imgs,g);}
+  else {drawPig(ctx,imgs,g);drawMushroom(ctx,imgs,g.mushroom);}
  } else {if(g.room==='start')drawChest(ctx,imgs,g);drawPig(ctx,imgs,g);}
- drawEnemyEffects(ctx,imgs,g.enemyEffects,g.room);drawOriginalSlashes(ctx,imgs,g);drawDamageNumbers(ctx,g.damageNumbers,g.room);
+ drawEnemyEffects(ctx,imgs,g.enemyEffects,g.room);drawPoisonShots(ctx,imgs,g.projectiles,g.room);drawOriginalSlashes(ctx,imgs,g);drawDamageNumbers(ctx,g.damageNumbers,g.room);
  ctx.restore();drawHUD(ctx,imgs,g.stats);drawDialogue(ctx,imgs,g,WIDTH,HEIGHT);
 }
 function boot(){
@@ -453,14 +477,14 @@ function boot(){
  window.addEventListener('pointerup',e=>{if(e.button===0&&activePointer!==null)end(e);});
  window.addEventListener('pointercancel',e=>{if(activePointer!==null)end(e,true);});
  canvas.addEventListener('lostpointercapture',e=>{if(activePointer!==null&&g.buttonHeld)end(e,true);});
- const names=[...FRAME_NAMES,'room-square','room-rect','wall-h','wall-v','chests','question','sword','slashes','boar','boar-dash','boar-warning','boar-hit','hud-frame','hud-bars','boar-death','slime','slime-fx','slime-hit','portraits'];
+ const names=[...FRAME_NAMES,'room-square','room-rect','wall-h','wall-v','chests','question','sword','slashes','boar','boar-dash','boar-warning','boar-hit','hud-frame','hud-bars','boar-death','slime','slime-fx','slime-hit','portraits','mushroom','poison-fx'];
  Promise.all(names.map(name=>new Promise((resolve,reject)=>{
   const im=new Image();im.onload=()=>resolve([name,im]);im.onerror=()=>reject(name);
-  im.src='./assets/'+name+(FRAME_NAMES.includes(name)?'.png?v=1':name==='portraits'?'.webp?v=19':name==='slime'||name==='slime-fx'?'.webp?v=18':name==='slime-hit'||name==='boar-death'?'.webp?v=17':name.startsWith('hud-')?'.webp?v=13':name==='boar-hit'?'.webp?v=11':name.startsWith('boar')?'.webp?v=10':'.webp?v=2');
+  im.src='./assets/'+name+(FRAME_NAMES.includes(name)?'.png?v=1':name==='mushroom'||name==='poison-fx'?'.webp?v=20':name==='portraits'?'.webp?v=19':name==='slime'||name==='slime-fx'?'.webp?v=18':name==='slime-hit'||name==='boar-death'?'.webp?v=17':name.startsWith('hud-')?'.webp?v=13':name==='boar-hit'?'.webp?v=11':name.startsWith('boar')?'.webp?v=10':'.webp?v=2');
  }))).then(entries=>{
   const imgs=Object.fromEntries(entries);let prev=null,lastStatus='';
   // Cache the red-tinted sprites once; no per-frame canvas allocation.
-  for(const name of [...FRAME_NAMES,'boar','slime']){
+  for(const name of [...FRAME_NAMES,'boar','slime','mushroom']){
    const img=imgs[name],c=document.createElement('canvas');c.width=img.width;c.height=img.height;
    const t=c.getContext('2d');t.drawImage(img,0,0);t.globalCompositeOperation='source-atop';
    t.fillStyle='rgba(228,40,32,.48)';t.fillRect(0,0,c.width,c.height);imgs[name+'-hurt']=c;
