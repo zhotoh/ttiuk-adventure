@@ -1,3 +1,4 @@
+import {nudgeEnemy} from './combat.mjs?v=25';
 // Enemy uses the supplied 18-frame sprite, 6 dash frames and red charge telegraph.
 export const BOAR_SPEED=710, BOAR_STUN_MS=2000, BOAR_PREP_MS=1000;
 // One field-space tile is 96 world pixels (roughly one character width).
@@ -30,12 +31,15 @@ export function beginBoarPrep(boar,room,player){
  const tx=player.x-boar.x,ty=player.y-boar.y,n=Math.hypot(tx,ty);
  boar.dx=n>1?tx/n:boar.face;boar.dy=n>1?ty/n:0;
  if(Math.abs(boar.dx)>.01)boar.face=boar.dx>0?1:-1;
+ setDashPath(boar,room);
+ boar.phase='prep';boar.elapsed=0;boar.hitWall=false;boar.playerHit=false;
+}
+function setDashPath(boar,room){
  const boundary=boarBoundaryPath(boar,room,boar.dx,boar.dy);
  boar.path=boundary.length<=BOAR_DASH_MAX?boundary:{
   length:BOAR_DASH_MAX,x:boar.x+boar.dx*BOAR_DASH_MAX,y:boar.y+boar.dy*BOAR_DASH_MAX,wall:false,side:null
  };
  boar.remaining=boar.path.length;
- boar.phase='prep';boar.elapsed=0;boar.hitWall=false;boar.playerHit=false;
 }
 function finishDash(boar){
  boar.x=boar.path.x;boar.y=boar.path.y;
@@ -57,6 +61,11 @@ export function receiveBoarStrike(boar,room,player,fx,damage){
  if(boar.phase==='dead'||boar.hp<=0)return 0;
  const dealt=Math.min(boar.hp,Math.max(0,damage));if(!dealt)return 0;
  boar.hp-=dealt;boar.flashMs=BOAR_HIT_MS;
+ const isFinisherStagger=fx.stage===3&&boar.phase!=='charge'&&boar.armorMs<=0&&boar.hp>0;
+ if(boar.phase!=='charge'&&!isFinisherStagger){
+  nudgeEnemy(boar,room,fx.aim,BODY_RX,BODY_RY);
+  if(boar.phase==='prep')setDashPath(boar,room);
+ }
  if(boar.hp<=0){
   boar.phase='dead';boar.path=null;boar.remaining=0;boar.elapsed=0;return dealt;
  }

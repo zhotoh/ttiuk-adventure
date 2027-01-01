@@ -1,3 +1,4 @@
+import {nudgeEnemy} from './combat.mjs?v=25';
 // Stationary ranged enemy. Sprite indices 0..3 idle, 4..7 attack, 8..11 hurt, 12..15 death.
 export const MUSHROOM_HP=9, MUSHROOM_DAMAGE=3, MUSHROOM_RANGE=540;
 export const MUSHROOM_ATTACK_FRAME_MS=140, MUSHROOM_IDLE_MS=900, MUSHROOM_RECOVERY_MS=1450;
@@ -31,10 +32,10 @@ export function advanceMushroom(m,room,p,dt,fire=()=>{}){
   if(m.elapsed>=MUSHROOM_RECOVERY_MS){if(playerInRange(m,p))startAttack(m,p);else {m.phase='idle';m.elapsed=0;}}
  }else if(m.phase==='hit'&&m.elapsed>=200){m.phase='idle';m.elapsed=0;}
 }
-export function receiveMushroomStrike(m,fx,damage){
+export function receiveMushroomStrike(m,fx,damage,room=null){
  if(m.phase==='dead')return 0;
  const dealt=Math.min(m.hp,Math.max(0,damage));if(!dealt)return 0;
- m.hp-=dealt;m.flashMs=200;
+ m.hp-=dealt;m.flashMs=200;nudgeEnemy(m,room,fx.aim,28,20,fx.stage===3?12:6);
  if(m.hp<=0){m.phase='dead';m.elapsed=0;}
  else if(fx.stage===3){m.phase='hit';m.elapsed=0;}
  return dealt;
@@ -55,7 +56,9 @@ export function advancePoisonShots(shots,rooms,activeRoom,player,dt,onDamage=()=
   if(shot.room!==activeRoom)continue;
   const r=rooms[shot.room],ox=shot.x,oy=shot.y;shot.elapsed+=dt*1000;
   const speed=shot.speed??POISON_SPEED;shot.x+=shot.dx*speed*dt;shot.y+=shot.dy*speed*dt;
-  const hit=sweepPlayer(ox,oy,shot.x,shot.y,player);
+  // Larger dart artwork extends forward; use its leading section for contact.
+  const tip=shot.kind==='dart'?23:0,tx=shot.dx*tip,ty=shot.dy*tip;
+  const hit=sweepPlayer(ox+tx,oy+ty,shot.x+tx,shot.y+ty,player);
   const wall=shot.x<r.wall.left||shot.x>r.w-r.wall.right||shot.y<r.wall.top||shot.y>r.h-r.wall.bottom;
   if(hit){onDamage(shot.damage,shot.kind??'poison');onSplash(shot.x,shot.y,shot.kind??'poison');continue;}
   if(wall||shot.elapsed>=(shot.lifetime??POISON_LIFETIME_MS)){onSplash(clamp(shot.x,r.wall.left,r.w-r.wall.right),clamp(shot.y,r.wall.top,r.h-r.wall.bottom),shot.kind??'poison');continue;}

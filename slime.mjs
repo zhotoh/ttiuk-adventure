@@ -1,3 +1,4 @@
+import {nudgeEnemy} from './combat.mjs?v=25';
 // Hop and bite use the supplied 6+6 sprite frames, preserving their baseline.
 export const SLIME_MAX_HP=7, SLIME_DAMAGE=1, SLIME_TOUCH=53, SLIME_JUMP_MS=650, SLIME_JUMP_DISTANCE=82*.4;
 export const SLIME_ATTACK_FRAME_MS=90, SLIME_HIT_MS=200, SLIME_RECOVERY_MS=300, SLIME_LANDING_PAUSE_MS=700, SLIME_CONTACT_WAIT_MS=700;
@@ -73,6 +74,7 @@ export function receiveSlimeStrike(s,room,fx,damage){
  if(s.phase==='dead')return 0;
  const dealt=Math.min(s.hp,Math.max(0,damage));if(!dealt)return 0;
  s.hp-=dealt;s.flashMs=SLIME_HIT_MS;
+ if(fx.stage!==3||s.hp<=0)nudgeEnemy(s,room,fx.aim,SLIME_RADIUS,SLIME_RADIUS);
  if(s.hp<=0){s.phase='dead';s.elapsed=0;return dealt;}
  if(fx.stage===3){
   s.hitFrom={x:s.x,y:s.y};s.hitTo=clampPosition(s.x+fx.aim.x*10,s.y+fx.aim.y*10,room);

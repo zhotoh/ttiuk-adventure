@@ -141,3 +141,18 @@ export function drawDamageNumbers(ctx,numbers,room){
  }
  ctx.restore();
 }
+
+// A six-unit impact displacement, without changing the enemy's action timer.
+// Shift any active interpolation anchors too so hopping/hurt sprites cannot snap back.
+export const NORMAL_KNOCKBACK=6;
+export function nudgeEnemy(enemy,room,aim,rx,ry,amount=NORMAL_KNOCKBACK){
+ if(!room||!aim)return {x:0,y:0};
+ const n=Math.hypot(aim.x,aim.y)||1;
+ const minX=room.wall.left+rx,maxX=room.w-room.wall.right-rx,minY=room.wall.top+ry,maxY=room.h-room.wall.bottom-ry;
+ const x=clamp(enemy.x+aim.x/n*amount,minX,maxX),y=clamp(enemy.y+aim.y/n*amount,minY,maxY);
+ const delta={x:x-enemy.x,y:y-enemy.y};enemy.x=x;enemy.y=y;
+ for(const key of ['from','to','hitFrom','hitTo']){
+  if(enemy[key]){enemy[key].x=clamp(enemy[key].x+delta.x,minX,maxX);enemy[key].y=clamp(enemy[key].y+delta.y,minY,maxY);}
+ }
+ return delta;
+}

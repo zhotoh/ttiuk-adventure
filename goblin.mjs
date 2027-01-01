@@ -1,5 +1,6 @@
+import {nudgeEnemy} from './combat.mjs?v=25';
 // Goblin art: two idle, three run, five club swing, five hit, five death frames.
-export const GOBLIN_HP=12,GOBLIN_DAMAGE=2,GOBLIN_SPEED=196,GOBLIN_SIGHT=540,GOBLIN_CONTACT=60;
+export const GOBLIN_HP=12,GOBLIN_DAMAGE=2,GOBLIN_SPEED=196*.9,GOBLIN_SIGHT=540,GOBLIN_CONTACT=60;
 export const GOBLIN_ATTACK_FRAME_MS=120,GOBLIN_SWING_MS=240,GOBLIN_RECOVERY_MS=500;
 export const GOBLIN_CORPSE_HOLD_MS=1000,GOBLIN_FADE_MS=500;
 export function goblinDeathOpacity(g){return g.phase==='dead'?Math.max(0,Math.min(1,1-(g.elapsed-GOBLIN_CORPSE_HOLD_MS)/GOBLIN_FADE_MS)):1;}
@@ -57,6 +58,7 @@ export function receiveGoblinStrike(g,room,fx,damage){
  if(g.phase==='dead'||g.phase==='dying'||g.hp<=0)return 0;
  const dealt=Math.min(g.hp,Math.max(0,damage));if(!dealt)return 0;
  g.hp-=dealt;g.flashMs=250;
+ if(fx.stage!==3||g.hp<=0)nudgeEnemy(g,room,fx.aim,26,18);
  if(g.hp<=0){g.phase='dying';g.elapsed=0;return dealt;}
  if(fx.stage===3){
   g.hitFrom={x:g.x,y:g.y};g.hitTo=clampPoint(g.x+fx.aim.x*12,g.y+fx.aim.y*12,room);

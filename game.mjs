@@ -1,10 +1,10 @@
-import {createBoar,advanceBoar,drawBoarWarning,drawBoar,receiveBoarStrike} from './boar.mjs?v=14';
-import {createSlime,advanceSlime,receiveSlimeStrike,drawSlime,spawnEnemyEffect,advanceEnemyEffects,drawEnemyEffects} from './slime.mjs?v=23';
-import {createGoblin,advanceGoblin,receiveGoblinStrike,drawGoblin,drawGoblinSwings,GOBLIN_SWING_MS} from './goblin.mjs?v=24';
-import {createDartGoblin,advanceDartGoblin,receiveDartGoblinStrike,drawDartGoblin,drawDartShots} from './dart-goblin.mjs?v=24';
-import {createMushroom,advanceMushroom,receiveMushroomStrike,advancePoisonShots,drawMushroom,drawPoisonShots} from './mushroom.mjs?v=24';
+import {createBoar,advanceBoar,drawBoarWarning,drawBoar,receiveBoarStrike} from './boar.mjs?v=25';
+import {createSlime,advanceSlime,receiveSlimeStrike,drawSlime,spawnEnemyEffect,advanceEnemyEffects,drawEnemyEffects} from './slime.mjs?v=25';
+import {createGoblin,advanceGoblin,receiveGoblinStrike,drawGoblin,drawGoblinSwings,GOBLIN_SWING_MS} from './goblin.mjs?v=25';
+import {createDartGoblin,advanceDartGoblin,receiveDartGoblinStrike,drawDartGoblin,drawDartShots,DART_GOBLIN_SIZE} from './dart-goblin.mjs?v=25';
+import {createMushroom,advanceMushroom,receiveMushroomStrike,advancePoisonShots,drawMushroom,drawPoisonShots} from './mushroom.mjs?v=25';
 import {INTRO_DIALOGUE,openDialogue,currentDialogue,advanceDialogue,drawDialogue} from './dialogue.mjs?v=19';
-import {createStats,advanceStats,damagePlayer,cameraShake,payCharge,dashHitsPlayer,drawHUD,applyPoison,awardChargedKill,strikeDamage,createDamageNumber,advanceDamageNumbers,drawDamageNumbers} from './combat.mjs?v=21';
+import {createStats,advanceStats,damagePlayer,cameraShake,payCharge,dashHitsPlayer,drawHUD,applyPoison,awardChargedKill,strikeDamage,createDamageNumber,advanceDamageNumbers,drawDamageNumbers} from './combat.mjs?v=25';
 export const WIDTH=960, HEIGHT=600, DRAW_WIDTH=96*.9, DRAW_HEIGHT=160*.9, SPEED=215*1.3;
 export const VIEW_RANGE=1.3, VIEW_ZOOM=1/VIEW_RANGE;
 export const IDLE_FRAME_MS=420, WALK_FRAME_MS=115, WALK_ORDER=[2,3,2,4];
@@ -12,7 +12,8 @@ export const FRAME_NAMES=['idle-1','idle-2','walk-neutral','walk-a','walk-b'];
 const KEYS=new Set(['KeyW','KeyA','KeyS','KeyD']);
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const R=13;
-export const ROOMS={
+export const MAP_SCALE=2;
+const BASE_ROOMS={
  start:{w:810,h:810,asset:'room-square',north:'field',south:null,west:null,east:null,
   openings:{north:[.456,.543],south:[.456,.543],west:[.429,.547],east:[.429,.547]},
   wall:{left:29,right:29,top:41,bottom:40}},
@@ -32,17 +33,19 @@ export const ROOMS={
   openings:{north:[.463,.537],south:[.463,.537],west:[.439,.562],east:[.439,.562]},
   wall:{left:29,right:29,top:43,bottom:43}}
 };
-export const CHEST={x:405,y:405};
+export const ROOMS=Object.fromEntries(Object.entries(BASE_ROOMS).map(([id,r])=>[id,{...r,w:r.w*MAP_SCALE,h:r.h*MAP_SCALE,wall:Object.fromEntries(Object.entries(r.wall).map(([k,v])=>[k,v*MAP_SCALE]))}]));
+export const CHEST={x:405*MAP_SCALE,y:405*MAP_SCALE};
+const mapSpawn=e=>({...e,x:e.x*MAP_SCALE,y:e.y*MAP_SCALE});
 const CHEST_FRAME_MS=86, ATTACK_FRAMES=[[3,4,5],[3,4,5],[6,7,8,9]], ATTACK_DURATION=[330,330,440];
 const ITEM_REACH=116, COMBO_WINDOW=1200;
 export const FINISHER_RECOVERY_MS=400;
 export const THIRD_HOLD_MS=1000, THIRD_CANCEL_MS=3000, CLICK_HOLD_THRESHOLD_MS=120;
 export function createPlayer(){
- return {x:405,y:620,facing:-1,moving:false,elapsed:0,horizontalInput:0};
+ return {x:405*MAP_SCALE,y:620*MAP_SCALE,facing:-1,moving:false,elapsed:0,horizontalInput:0};
 }
 export function createGame(){
  const player=createPlayer();
- return {player,dialogue:null,stats:createStats(),room:'start',boar:createBoar(),slime:createSlime(),mushroom:createMushroom(),goblin:createGoblin(),dartGoblin:createDartGoblin(),projectiles:[],enemyEffects:[],attackModifiers:{damage:1,speed:1},camera:{x:player.x,y:player.y-DRAW_HEIGHT/2},
+ return {player,dialogue:null,stats:createStats(),room:'start',boar:mapSpawn(createBoar()),slime:mapSpawn(createSlime()),mushroom:mapSpawn(createMushroom()),goblin:mapSpawn(createGoblin()),dartGoblin:mapSpawn(createDartGoblin()),projectiles:[],enemyEffects:[],attackModifiers:{damage:1,speed:1},camera:{x:player.x,y:player.y-DRAW_HEIGHT/2},
   chest:{phase:'closed',elapsed:0},armed:false,attack:null,heldThird:null,buttonHeld:false,press:null,pointer:null,effects:[],damageNumbers:[],recovery:0,pending:[],combo:0,lastClick:-Infinity,clock:0};
 }
 export function pressKey(p,keys,code){
@@ -290,7 +293,7 @@ export function advanceGame(g,keys,dt,now=g.clock+dt*1000){
   for(const fx of g.effects){
    if(m.phase==='dead'||fx.room!==g.room||fx.mushroomHit||!slashHitsMushroom(fx,m))continue;
    fx.mushroomHit=true;
-   const damage=receiveMushroomStrike(m,fx,fx.damage??strikeDamage(fx));
+   const damage=receiveMushroomStrike(m,fx,fx.damage??strikeDamage(fx),r);
    if(damage>0){
     g.damageNumbers.push(createDamageNumber(g.room,m.x,m.y-76,damage));
     if(m.phase==='dead'){awardChargedKill(g.stats,fx);g.enemyEffects.push(spawnEnemyEffect(g.room,'mushroom-death',m.x,m.y));}
@@ -312,9 +315,9 @@ export function advanceGame(g,keys,dt,now=g.clock+dt*1000){
   const b=g.dartGoblin,r=ROOMS[g.room];
   advanceDartGoblin(b,{...r,id:g.room},p,dt,shot=>g.projectiles.push(shot));
   for(const fx of g.effects){
-   if(b.hp<=0||fx.room!==g.room||fx.dartGoblinHit||!slashHitsGoblin(fx,b))continue;
+   if(b.hp<=0||fx.room!==g.room||fx.dartGoblinHit||!slashHitsGoblin(fx,b,DART_GOBLIN_SIZE))continue;
    fx.dartGoblinHit=true;
-   const damage=receiveDartGoblinStrike(b,fx,fx.damage??strikeDamage(fx));
+   const damage=receiveDartGoblinStrike(b,fx,fx.damage??strikeDamage(fx),r);
    if(damage>0){g.damageNumbers.push(createDamageNumber(g.room,b.x,b.y-104,damage));if(b.hp<=0)awardChargedKill(g.stats,fx);}
   }
  }
@@ -376,9 +379,9 @@ export function slashHitsMushroom(fx,m){
  const x=m.x-fx.x,y=m.y-39-fx.y,forward=x*fx.aim.x+y*fx.aim.y,side=-x*fx.aim.y+y*fx.aim.x;
  return Math.abs(forward)<=halfFrameWidth(fx.stage)*fx.scale+30&&Math.abs(side)<=70*fx.scale+28;
 }
-export function slashHitsGoblin(fx,b){
- const x=b.x-fx.x,y=b.y-64-fx.y,forward=x*fx.aim.x+y*fx.aim.y,side=-x*fx.aim.y+y*fx.aim.x;
- return Math.abs(forward)<=halfFrameWidth(fx.stage)*fx.scale+27&&Math.abs(side)<=70*fx.scale+32;
+export function slashHitsGoblin(fx,b,bodyScale=1){
+ const x=b.x-fx.x,y=b.y-64*bodyScale-fx.y,forward=x*fx.aim.x+y*fx.aim.y,side=-x*fx.aim.y+y*fx.aim.x;
+ return Math.abs(forward)<=halfFrameWidth(fx.stage)*fx.scale+27*bodyScale&&Math.abs(side)<=70*fx.scale+32*bodyScale;
 }
 export function effectFrame(fx){
  const seq=ATTACK_FRAMES[fx.stage-1];
