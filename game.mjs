@@ -14,15 +14,16 @@ export const ROOMS={
 };
 export const CHEST={x:405,y:405};
 const CHEST_FRAME_MS=86, ATTACK_FRAMES=[[3,4,5],[3,4,5],[6,7,8,9]], ATTACK_DURATION=[330,330,440];
-const ITEM_REACH=116, COMBO_WINDOW=1000;
-export const FINISHER_RECOVERY_MS=200;
+const ITEM_REACH=116, COMBO_WINDOW=700;
+export const FINISHER_RECOVERY_MS=400;
+export const THIRD_HOLD_MS=350;
 export function createPlayer(){
  return {x:405,y:620,facing:-1,moving:false,elapsed:0,horizontalInput:0};
 }
 export function createGame(){
  const player=createPlayer();
  return {player,room:'start',camera:{x:player.x,y:player.y-DRAW_HEIGHT/2},
-  chest:{phase:'closed',elapsed:0},armed:false,attack:null,effects:[],recovery:0,pending:[],combo:0,lastClick:-Infinity,clock:0};
+  chest:{phase:'closed',elapsed:0},armed:false,attack:null,heldThird:null,effects:[],recovery:0,pending:[],combo:0,lastClick:-Infinity,clock:0};
 }
 export function pressKey(p,keys,code){
  if(!KEYS.has(code))return false;
@@ -98,10 +99,11 @@ export function pointerTarget(g,rect,clientX,clientY){
  return {x:(clientX-rect.left)*WIDTH/rect.width-Math.round(WIDTH/2-g.camera.x),
   y:(clientY-rect.top)*HEIGHT/rect.height-Math.round(HEIGHT/2-g.camera.y)};
 }
-function startAttack(g,stage,aim=aimFromTarget(g.player)){
- g.attack={stage,aim,facing:aim.facing,elapsed:0,duration:ATTACK_DURATION[stage-1],effectSpawned:false};
+function startAttack(g,stage,aim=aimFromTarget(g.player),charge=null){
+ g.attack={stage,aim,facing:aim.facing,elapsed:0,duration:ATTACK_DURATION[stage-1],effectSpawned:false,charge};
 }
-export function clickGame(g,now=g.clock,target=null){
+export function clickGame(g,now=g.clock,target=null,holdThird=false){
+ if(g.heldThird)return 'holding';
  if(g.room==='start'&&nearChest(g)){
   if(g.chest.phase==='closed'){g.chest.phase='opening';g.chest.elapsed=0;return 'open';}
   if(g.chest.phase==='opening')return 'wait';
@@ -114,8 +116,18 @@ export function clickGame(g,now=g.clock,target=null){
  const stage=now-g.lastClick>=COMBO_WINDOW?1:(g.combo%3)+1;
  g.combo=stage;g.lastClick=now;
  const aim=aimFromTarget(g.player,target);
- if(g.attack||g.recovery>0)g.pending.push({stage,aim});else startAttack(g,stage,aim);
+ const charge=holdThird&&stage===3?{pressedAt:now,released:false,charged:false}:null;
+ if(charge)g.heldThird=charge;
+ if(g.attack||g.recovery>0)g.pending.push({stage,aim,charge});else startAttack(g,stage,aim,charge);
  return 'attack-'+stage;
+}
+export function releaseAttack(g,now=g.clock,cancelled=false){
+ const charge=g.heldThird;if(!charge)return false;
+ charge.charged=!cancelled&&now-charge.pressedAt>=THIRD_HOLD_MS;
+ charge.released=true;g.heldThird=null;
+ // The reserved third attack doesn't time out while being held.
+ g.lastClick=now;
+ return charge.charged;
 }
 export function advanceGame(g,keys,dt){
  g.clock+=dt*1000;
@@ -129,25 +141,27 @@ export function advanceGame(g,keys,dt){
   if(g.chest.elapsed>=CHEST_FRAME_MS*10){g.chest.phase='loot';g.chest.elapsed=0;}
  }
  if(g.attack){
-  g.attack.elapsed+=dt*1000;
+  const hold=g.attack.charge&&!g.attack.charge.released;
+  // Hold at the actual elevated wind-up pose; no impact or effect until release.
+  g.attack.elapsed=hold?Math.min(g.attack.elapsed+dt*1000,g.attack.duration*.24):g.attack.elapsed+dt*1000;
   // Spawn once, at the beginning of the active slash, at a fixed WORLD position.
   // It has no parent transform or reference to the moving sword/player.
   if(!g.attack.effectSpawned&&g.attack.elapsed>=g.attack.duration*.28){
-   const a=g.attack,stage=a.stage,aim=a.aim;
-   const distance=slashDistance(stage,g.player.moving?SPEED*(a.duration-a.elapsed)/1000:0);
+   const a=g.attack,stage=a.stage,aim=a.aim,charged=stage===3&&!!a.charge?.charged;
+   const distance=slashDistance(stage,charged);
    g.effects.push({room:g.room,stage,aim,facing:aim.facing,x:g.player.x+aim.x*distance,
-     y:g.player.y-DRAW_HEIGHT/2+aim.y*distance,scale:slashScale(stage),elapsed:0,duration:stage===3?320:225});
+     y:g.player.y-DRAW_HEIGHT/2+aim.y*distance,scale:slashScale(stage,charged),charged,elapsed:0,duration:stage===3?320:225});
    a.effectSpawned=true;
   }
   if(g.attack.elapsed>=g.attack.duration){
    const finishing=g.attack.stage===3;
    g.attack=null;
    if(finishing)g.recovery=FINISHER_RECOVERY_MS;
-   else if(g.pending.length){const next=g.pending.shift();startAttack(g,next.stage,next.aim);}
+   else if(g.pending.length){const next=g.pending.shift();startAttack(g,next.stage,next.aim,next.charge);}
   }
  } else if(g.recovery>0){
   g.recovery=Math.max(0,g.recovery-dt*1000);
-  if(g.recovery===0&&g.pending.length){const next=g.pending.shift();startAttack(g,next.stage,next.aim);}
+  if(g.recovery===0&&g.pending.length){const next=g.pending.shift();startAttack(g,next.stage,next.aim,next.charge);}
  }
  const ease=1-Math.exp(-dt*8);
  g.camera.x+=(p.x-g.camera.x)*ease;g.camera.y+=(p.y-DRAW_HEIGHT/2-g.camera.y)*ease;
@@ -167,7 +181,9 @@ export function swingPose(stage,t){
  const mix=j=>a[j]+(b[j]-a[j])*k,x=mix(1),y=mix(2),angle=mix(3)*Math.PI/180;
  return {x,y,angle,tip:{x:x+Math.sin(angle)*SWORD_PIVOT_OFFSET,y:y-Math.cos(angle)*SWORD_PIVOT_OFFSET}};
 }
-export const slashScale=stage=>(stage===3?1.28:1.10)*1.4;
+// Normal attacks revert to their pre-1.4x scale.
+ // Charged third uses the V6 third-strike size multiplied by 1.8.
+export const slashScale=(stage,charged=false)=>stage===3?(charged?1.28*1.4*1.8:1.28):1.10;
 const halfFrameWidth=stage=>stage===3?66:42;
 export function swordReach(stage){
  let max=0;
@@ -179,9 +195,11 @@ export function swordReach(stage){
  }
  return max;
 }
-export function slashDistance(stage,movementAllowance=0){
- // Original art sits beyond the maximum forward blade extent, not on the sword.
- return Math.ceil(swordReach(stage)+halfFrameWidth(stage)*slashScale(stage)+8+movementAllowance);
+export function slashDistance(stage,charged=false){
+ // Bring the visual arc inward; contact with the sword is permitted.
+ // The larger charged crescent expands outward while keeping its inner edge near the player.
+ const normal=stage===3?140:108;
+ return charged&&stage===3?normal+halfFrameWidth(stage)*(slashScale(stage,true)-slashScale(stage,false)):normal;
 }
 export function effectFrame(fx){
  const seq=ATTACK_FRAMES[fx.stage-1];
@@ -261,9 +279,14 @@ function boot(){
  const g=createGame(),keys=new Set();
  window.addEventListener('keydown',e=>{if(e.ctrlKey||e.metaKey||e.altKey)return;if(pressKey(g.player,keys,e.code))e.preventDefault();});
  window.addEventListener('keyup',e=>{if(releaseKey(g.player,keys,e.code))e.preventDefault();});
- window.addEventListener('blur',()=>keys.clear());
- document.addEventListener('visibilitychange',()=>{if(document.hidden)keys.clear();});
- canvas.addEventListener('pointerdown',e=>{if(e.button===0){e.preventDefault();clickGame(g,performance.now(),pointerTarget(g,canvas.getBoundingClientRect(),e.clientX,e.clientY));}});
+ window.addEventListener('blur',()=>{keys.clear();releaseAttack(g,performance.now(),true);});
+ document.addEventListener('visibilitychange',()=>{if(document.hidden){keys.clear();releaseAttack(g,performance.now(),true);}});
+ canvas.addEventListener('pointerdown',e=>{if(e.button===0){
+  e.preventDefault();clickGame(g,performance.now(),pointerTarget(g,canvas.getBoundingClientRect(),e.clientX,e.clientY),true);
+  if(g.heldThird&&canvas.setPointerCapture)canvas.setPointerCapture(e.pointerId);
+ }});
+ window.addEventListener('pointerup',e=>{if(e.button===0)releaseAttack(g,performance.now());});
+ window.addEventListener('pointercancel',()=>releaseAttack(g,performance.now(),true));
  const names=[...FRAME_NAMES,'room-square','room-rect','wall-h','wall-v','chests','question','sword','slashes'];
  Promise.all(names.map(name=>new Promise((resolve,reject)=>{
   const im=new Image();im.onload=()=>resolve([name,im]);im.onerror=()=>reject(name);
@@ -273,7 +296,7 @@ function boot(){
   function tick(time){
    const dt=prev===null?0:Math.min((time-prev)/1000,.05);prev=time;
    advanceGame(g,keys,dt);render(ctx,imgs,g);
-   const msg=g.chest.phase==='opening'?'보물상자를 여는 중…':g.armed?'좌클릭 · 검 공격':g.chest.phase==='loot'&&nearChest(g)?'좌클릭 · 검 장착':showQuestion(g)?'좌클릭 · 상자 열기':'W A S D · 이동';
+   const msg=g.chest.phase==='opening'?'보물상자를 여는 중…':g.armed?(g.heldThird?'3타 차징 중 · 마우스를 놓아 발동':'좌클릭 · 검 공격'):g.chest.phase==='loot'&&nearChest(g)?'좌클릭 · 검 장착':showQuestion(g)?'좌클릭 · 상자 열기':'W A S D · 이동';
    if(msg!==lastStatus){status.textContent=msg;lastStatus=msg;}
    requestAnimationFrame(tick);
   }
