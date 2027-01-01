@@ -4,9 +4,11 @@ import {createGoblin,advanceGoblin,receiveGoblinStrike,drawGoblin,drawGoblinSwin
 import {createDartGoblin,advanceDartGoblin,receiveDartGoblinStrike,drawDartGoblin,drawDartShots,DART_GOBLIN_SIZE} from './dart-goblin.mjs?v=26';
 import {createMushroom,advanceMushroom,receiveMushroomStrike,advancePoisonShots,drawMushroom,drawPoisonShots} from './mushroom.mjs?v=26';
 import {INTRO_DIALOGUE,openDialogue,currentDialogue,advanceDialogue,drawDialogue} from './dialogue.mjs?v=19';
-import {createSparrow,createCow,advanceAnimal,receiveAnimalStrike,drawAnimal,drawAnimalWarning,drawAnimalEffects,animalHittable,bodyScale} from './new-animals.mjs?v=26';
+import {createSparrow,createCow,advanceAnimal,receiveAnimalStrike,drawAnimal,drawAnimalWarning,drawAnimalEffects,animalHittable,bodyScale} from './new-animals.mjs?v=27';
 import {createChicken,createMouse,advanceNewEnemy,receiveNewEnemyStrike,drawNewEnemy,drawNewEnemyEffects,drawStoneShots,advanceStoneShots,MOUSE_SIZE} from './new-melee-ranged.mjs?v=26';
 import {createStats,advanceStats,damagePlayer,cameraShake,payCharge,dashHitsPlayer,drawHUD,applyPoison,awardChargedKill,strikeDamage,createDamageNumber,advanceDamageNumbers,drawDamageNumbers,resolveStagger} from './combat.mjs?v=26';
+import {createDog,advanceDog,receiveDogStrike,drawDog,drawDogAxe,drawDogEffects,DOG_SIZE} from './dog.mjs?v=27';
+import {resolveEnemyCollisions,overlapping} from './enemy-collision.mjs?v=27';
 export const WIDTH=960, HEIGHT=600, DRAW_WIDTH=96*.9, DRAW_HEIGHT=160*.9, SPEED=215*1.3;
 export const VIEW_RANGE=1.3, VIEW_ZOOM=1/VIEW_RANGE;
 export const IDLE_FRAME_MS=420, WALK_FRAME_MS=115, WALK_ORDER=[2,3,2,4];
@@ -53,7 +55,7 @@ export function createGame(testMode=false){
   chest:{phase:'closed',elapsed:0},armed:testMode,attack:null,heldThird:null,buttonHeld:false,press:null,pointer:null,effects:[],damageNumbers:[],recovery:0,pending:[],combo:0,lastClick:-Infinity,clock:0};
 }
 const ROOM_ENEMIES={field:'boar','slime-field':'slime','mushroom-field':'mushroom','goblin-field':'goblin','dart-field':'dartGoblin'};
-export const SPAWN_TYPES={boar:['멧돼지',createBoar],slime:['슬라임',createSlime],mushroom:['버섯',createMushroom],goblin:['고블린',createGoblin],dartGoblin:['다트 고블린',createDartGoblin],sparrow:['참새',createSparrow],chicken:['낫 닭',createChicken],cow:['곡괭이 소',createCow],mouse:['돌팔매 쥐',createMouse]};
+export const SPAWN_TYPES={boar:['멧돼지',createBoar],slime:['슬라임',createSlime],mushroom:['버섯',createMushroom],goblin:['고블린',createGoblin],dartGoblin:['다트 고블린',createDartGoblin],sparrow:['참새',createSparrow],chicken:['낫 닭',createChicken],cow:['곡괭이 소',createCow],mouse:['돌팔매 쥐',createMouse],dog:['도끼 개',createDog]};
 function activeEnemies(g){
  if(g.room==='test')return g.testEnemies;
  const kind=ROOM_ENEMIES[g.room];return kind?[{kind,b:g[kind]}]:[];
@@ -61,15 +63,18 @@ function activeEnemies(g){
 export function spawnTestEnemy(g,kind,random=Math.random){
  if(g.room!=='test'||!Object.hasOwn(SPAWN_TYPES,kind)||g.testEnemies.length>=48)return null;
  const r=ROOMS.test,p=g.player;
- let x,y;
- for(let i=0;i<20;i++){
-  const a=random()*Math.PI*2,d=240+random()*140;
-  x=clamp(p.x+Math.cos(a)*d,r.wall.left+65,r.w-r.wall.right-65);
-  y=clamp(p.y+Math.sin(a)*d,r.wall.top+65,r.h-r.wall.bottom-65);
-  if(Math.hypot(x-p.x,y-p.y)>160&&!g.testEnemies.some(e=>e.b.hp>0&&Math.hypot(e.b.x-x,e.b.y-y)<90))break;
+ // Find an unobstructed spawn. If the ring is crowded, look farther out
+ // rather than spawn several monsters on one spot.
+ for(let i=0;i<80;i++){
+  const a=random()*Math.PI*2,d=240+random()*140+(i>=20?Math.floor(i/20)*120:0);
+  const x=clamp(p.x+Math.cos(a)*d,r.wall.left+65,r.w-r.wall.right-65);
+  const y=clamp(p.y+Math.sin(a)*d,r.wall.top+65,r.h-r.wall.bottom-65);
+  const candidate={kind,b:{x,y}};
+  if(Math.hypot(x-p.x,y-p.y)<=160||g.testEnemies.some(e=>e.b.hp>0&&overlapping(e,candidate)))continue;
+  const b=SPAWN_TYPES[kind][1](x,y);b.x=x;b.y=y;
+  g.testEnemies.push({kind,b});return b;
  }
- const b=SPAWN_TYPES[kind][1](x,y);b.x=x;b.y=y;
- g.testEnemies.push({kind,b});return b;
+ return null;
 }
 export function clearTestEnemies(g){
  if(g.room!=='test')return;
@@ -145,9 +150,13 @@ export function aimFromTarget(p,target){
  const heading=Math.atan2(y,x),rotation=heading-(facing===-1?Math.PI:0);
  return {x,y,facing,rotation};
 }
-function cameraOrigin(g){
+export function cameraOrigin(g){
  const shake=cameraShake(g.stats,g.clock);
  return {x:Math.round(WIDTH/2-g.camera.x*VIEW_ZOOM+shake.x),y:Math.round(HEIGHT/2-g.camera.y*VIEW_ZOOM+shake.y)};
+}
+export function cameraView(g){
+ const o=cameraOrigin(g);
+ return {left:-o.x/VIEW_ZOOM,right:(WIDTH-o.x)/VIEW_ZOOM,top:-o.y/VIEW_ZOOM,bottom:(HEIGHT-o.y)/VIEW_ZOOM};
 }
 export function pointerTarget(g,rect,clientX,clientY){
  const o=cameraOrigin(g);
@@ -287,7 +296,7 @@ export function advanceGame(g,keys,dt,now=g.clock+dt*1000){
   g.recovery=Math.max(0,g.recovery-dt*1000);
   if(g.recovery===0&&g.pending.length){const next=g.pending.shift();startQueuedAttack(g,next);}
  }
- const r=ROOMS[g.room],onDamage=d=>damagePlayer(g.stats,d);
+ const r=ROOMS[g.room],onDamage=d=>damagePlayer(g.stats,d),view=cameraView(g);
  const onEffect=(kind,x,y,extra={})=>g.enemyEffects.push({...spawnEnemyEffect(g.room,kind,x,y),...extra});
  for(const {kind,b} of activeEnemies(g)){
   if(kind==='boar'){
@@ -297,12 +306,13 @@ export function advanceGame(g,keys,dt,now=g.clock+dt*1000){
   else if(kind==='mushroom')advanceMushroom(b,g.room,p,dt,shot=>g.projectiles.push(shot));
   else if(kind==='goblin')advanceGoblin(b,r,p,dt,onDamage,(x,y,aim)=>onEffect('goblin-swing',x,y,{aim,duration:GOBLIN_SWING_MS}));
   else if(kind==='dartGoblin')advanceDartGoblin(b,{...r,id:g.room},p,dt,shot=>g.projectiles.push(shot));
-  else if(kind==='sparrow'||kind==='cow')advanceAnimal(b,r,p,dt,onDamage,onEffect);
+  else if(kind==='sparrow'||kind==='cow')advanceAnimal(b,r,p,dt,onDamage,onEffect,Math.random,view);
+  else if(kind==='dog')advanceDog(b,r,p,dt,onDamage,onEffect);
   else advanceNewEnemy(b,{...r,id:g.room},p,dt,onDamage,onEffect,shot=>g.stoneShots.push(shot));
   for(const fx of g.effects){
    if(b.hp<=0||fx.room!==g.room||fx.hitTargets?.has(b))continue;
    if((kind==='sparrow'||kind==='cow')&&!animalHittable(b))continue;
-   const scale=kind==='dartGoblin'?DART_GOBLIN_SIZE:kind==='mouse'?MOUSE_SIZE:kind==='sparrow'||kind==='cow'?bodyScale(b):1;
+   const scale=kind==='dartGoblin'?DART_GOBLIN_SIZE:kind==='mouse'?MOUSE_SIZE:kind==='dog'?DOG_SIZE:kind==='sparrow'||kind==='cow'?bodyScale(b):1;
    const hit=kind==='boar'?slashHitsBoar(fx,b):kind==='slime'?slashHitsSlime(fx,b):kind==='mushroom'?slashHitsMushroom(fx,b):slashHitsGoblin(fx,b,scale);
    if(!hit)continue;
    (fx.hitTargets??=new Set()).add(b);
@@ -314,6 +324,7 @@ export function advanceGame(g,keys,dt,now=g.clock+dt*1000){
    else if(kind==='goblin')damage=receiveGoblinStrike(b,r,staggerFx,actualDamage);
    else if(kind==='dartGoblin')damage=receiveDartGoblinStrike(b,staggerFx,actualDamage,r);
    else if(kind==='sparrow'||kind==='cow')damage=receiveAnimalStrike(b,r,staggerFx,actualDamage);
+   else if(kind==='dog')damage=receiveDogStrike(b,r,staggerFx,actualDamage);
    else damage=receiveNewEnemyStrike(b,r,staggerFx,actualDamage);
    if(damage>0){
     const offset=kind==='slime'?58:kind==='mushroom'?76:kind==='boar'?100:104*scale;
@@ -325,6 +336,7 @@ export function advanceGame(g,keys,dt,now=g.clock+dt*1000){
    }
   }
  }
+ resolveEnemyCollisions(activeEnemies(g),r);
  // Remove exhausted corpses from the test list, so spawning can continue.
  if(g.room==='test')g.testEnemies=g.testEnemies.filter(({kind,b})=>b.phase!=='dead'||(!['boar','slime','mushroom'].includes(kind)&&b.elapsed<1500));
  g.stoneShots=advanceStoneShots(g.stoneShots,ROOMS,g.room,p,dt,onDamage,onEffect);
@@ -474,11 +486,13 @@ function render(ctx,imgs,g){
   if(kind==='boar')drawBoarWarning(ctx,imgs,b);
   if(kind==='sparrow'||kind==='cow')drawAnimalWarning(ctx,imgs,b);
  }
- const drawFns={boar:drawBoar,slime:drawSlime,mushroom:drawMushroom,goblin:drawGoblin,dartGoblin:drawDartGoblin,sparrow:drawAnimal,cow:drawAnimal,chicken:drawNewEnemy,mouse:drawNewEnemy};
+ const drawFns={boar:drawBoar,slime:drawSlime,mushroom:drawMushroom,goblin:drawGoblin,dartGoblin:drawDartGoblin,sparrow:drawAnimal,cow:drawAnimal,chicken:drawNewEnemy,mouse:drawNewEnemy,dog:drawDog};
+ for(const {kind,b} of entries)if(kind==='dog'&&b.axe?.phase==='ground')drawDogAxe(ctx,imgs,b);
  const objects=[{y:g.player.y,draw:()=>drawPig(ctx,imgs,g)},...entries.map(({kind,b})=>({y:b.y,draw:()=>drawFns[kind](ctx,imgs,b)}))];
  if(g.room==='start')objects.push({y:CHEST.y,draw:()=>drawChest(ctx,imgs,g)});
  objects.sort((a,b)=>a.y-b.y).forEach(o=>o.draw());
- drawEnemyEffects(ctx,imgs,g.enemyEffects,g.room);drawGoblinSwings(ctx,imgs,g.enemyEffects,g.room);drawPoisonShots(ctx,imgs,g.projectiles,g.room);drawDartShots(ctx,imgs,g.projectiles,g.room);drawStoneShots(ctx,imgs,g.stoneShots,g.room);drawAnimalEffects(ctx,imgs,g.enemyEffects,g.room);drawNewEnemyEffects(ctx,imgs,g.enemyEffects,g.room);drawOriginalSlashes(ctx,imgs,g);drawDamageNumbers(ctx,g.damageNumbers,g.room);
+ for(const {kind,b} of entries)if(kind==='dog'&&b.axe?.phase==='air')drawDogAxe(ctx,imgs,b);
+ drawEnemyEffects(ctx,imgs,g.enemyEffects,g.room);drawGoblinSwings(ctx,imgs,g.enemyEffects,g.room);drawPoisonShots(ctx,imgs,g.projectiles,g.room);drawDartShots(ctx,imgs,g.projectiles,g.room);drawStoneShots(ctx,imgs,g.stoneShots,g.room);drawAnimalEffects(ctx,imgs,g.enemyEffects,g.room);drawNewEnemyEffects(ctx,imgs,g.enemyEffects,g.room);drawDogEffects(ctx,imgs,g.enemyEffects,g.room);drawOriginalSlashes(ctx,imgs,g);drawDamageNumbers(ctx,g.damageNumbers,g.room);
  ctx.restore();drawDialogue(ctx,imgs,g,WIDTH,HEIGHT);
 }
 function boot(){
@@ -487,7 +501,7 @@ function boot(){
  const g=createGame(testMode),keys=new Set(),hud=document.querySelector('#hud'),hudCtx=hud.getContext('2d');
  if(!testMode)openDialogue(g,INTRO_DIALOGUE);
  if(testMode){
-  document.body.classList.add('test');const mode=document.querySelector('#mode');mode.href='?v=26';mode.textContent='본편으로';
+  document.body.classList.add('test');const mode=document.querySelector('#mode');mode.href='?v=27';mode.textContent='본편으로';
   const panel=document.querySelector('#spawn-panel');panel.hidden=false;
   const add=(label,act)=>{const button=document.createElement('button');button.type='button';button.textContent=label;button.addEventListener('click',act);panel.append(button);};
   for(const [kind,[name]] of Object.entries(SPAWN_TYPES))add(name,()=>spawnTestEnemy(g,kind));
@@ -529,14 +543,14 @@ function boot(){
  window.addEventListener('pointerup',e=>{if(e.button===0&&activePointer!==null)end(e);});
  window.addEventListener('pointercancel',e=>{if(activePointer!==null)end(e,true);});
  canvas.addEventListener('lostpointercapture',e=>{if(activePointer!==null&&g.buttonHeld)end(e,true);});
- const names=[...FRAME_NAMES,'room-square','room-rect','wall-h','wall-v','chests','question','sword','slashes','boar','boar-dash','boar-warning','boar-hit','hud-frame','hud-bars','boar-death','slime','slime-fx','slime-hit','portraits','mushroom','poison-fx','goblin','club-fx','dart-goblin','dart','sparrow','sparrow-warning','sparrowfx','chicken','chickenfx','cow','cowfx','mouse','stone','stonefx'];
+ const names=[...FRAME_NAMES,'room-square','room-rect','wall-h','wall-v','chests','question','sword','slashes','boar','boar-dash','boar-warning','boar-hit','hud-frame','hud-bars','boar-death','slime','slime-fx','slime-hit','portraits','mushroom','poison-fx','goblin','club-fx','dart-goblin','dart','sparrow','sparrow-warning','sparrowfx','chicken','chickenfx','cow','cowfx','mouse','stone','stonefx','dog','dogfx','axe'];
  Promise.all(names.map(name=>new Promise((resolve,reject)=>{
   const im=new Image();im.onload=()=>resolve([name,im]);im.onerror=()=>reject(name);
-  im.src='./assets/'+name+(FRAME_NAMES.includes(name)?'.png?v=1':['goblin','sparrow','sparrow-warning','sparrowfx','chicken','chickenfx','cow','cowfx','mouse','stone','stonefx'].includes(name)?'.webp?v=26':['dart-goblin','dart'].includes(name)?'.webp?v=24':['goblin','club','club-fx'].includes(name)?'.webp?v=23':name==='mushroom'||name==='poison-fx'?'.webp?v=20':name==='portraits'?'.webp?v=19':name==='slime'||name==='slime-fx'?'.webp?v=18':name==='slime-hit'||name==='boar-death'?'.webp?v=17':name.startsWith('hud-')?'.webp?v=13':name==='boar-hit'?'.webp?v=11':name.startsWith('boar')?'.webp?v=10':'.webp?v=2');
+  im.src='./assets/'+name+(FRAME_NAMES.includes(name)?'.png?v=1':['dog','dogfx','axe'].includes(name)?'.webp?v=27':['goblin','sparrow','sparrow-warning','sparrowfx','chicken','chickenfx','cow','cowfx','mouse','stone','stonefx'].includes(name)?'.webp?v=26':['dart-goblin','dart'].includes(name)?'.webp?v=24':['goblin','club','club-fx'].includes(name)?'.webp?v=23':name==='mushroom'||name==='poison-fx'?'.webp?v=20':name==='portraits'?'.webp?v=19':name==='slime'||name==='slime-fx'?'.webp?v=18':name==='slime-hit'||name==='boar-death'?'.webp?v=17':name.startsWith('hud-')?'.webp?v=13':name==='boar-hit'?'.webp?v=11':name.startsWith('boar')?'.webp?v=10':'.webp?v=2');
  }))).then(entries=>{
   const imgs=Object.fromEntries(entries);let prev=null,lastStatus='';
   // Cache the red-tinted sprites once; no per-frame canvas allocation.
-  for(const name of [...FRAME_NAMES,'boar','slime','mushroom','goblin','dart-goblin','sparrow','chicken','cow','mouse']){
+  for(const name of [...FRAME_NAMES,'boar','slime','mushroom','goblin','dart-goblin','sparrow','chicken','cow','mouse','dog']){
    const img=imgs[name],c=document.createElement('canvas');c.width=img.width;c.height=img.height;
    const t=c.getContext('2d');t.drawImage(img,0,0);t.globalCompositeOperation='source-atop';
    t.fillStyle='rgba(228,40,32,.48)';t.fillRect(0,0,c.width,c.height);imgs[name+'-hurt']=c;

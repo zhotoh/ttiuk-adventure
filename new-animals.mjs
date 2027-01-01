@@ -30,13 +30,23 @@ const direction=(b,p)=>{
  return n>1?{x:dx/n,y:dy/n}:{x:b.face,y:0};
 };
 const dist=(b,p)=>Math.hypot(b.x-p.x,(b.y-p.y)*1.25);
-function advanceSparrow(b,room,p,ms,onDamage,onEffect,random){
+function advanceSparrow(b,room,p,ms,onDamage,onEffect,random,view){
  if(b.phase==='hidden'){
   if(b.elapsed>=b.airMs){
    // A fixed floor location is chosen ONCE per dive, not a tracking marker.
    const r=radius(b),loX=room.wall.left+r.x+20,hiX=room.w-room.wall.right-r.x-20,
       loY=room.wall.top+r.y+20,hiY=room.h-room.wall.bottom-r.y-20;
-   const position=random()<.5?bounded(b,room,p.x,p.y):{x:loX+random()*(hiX-loX),y:loY+random()*(hiY-loY)};
+   // Intersect the walkable floor with the actual camera viewport, keeping
+   // the entire attack warning visible where possible (not merely near the player).
+   function visibleInterval(lo,hi,viewLo,viewHi,padding){
+    const a=Math.max(lo,viewLo+padding),z=Math.min(hi,viewHi-padding);
+    if(a<=z)return [a,z];
+    const c=Math.max(lo,viewLo),d=Math.min(hi,viewHi);
+    return c<=d?[c,d]:[lo,hi];
+   }
+   const [vx0,vx1]=view?visibleInterval(loX,hiX,view.left,view.right,60):[loX,hiX];
+   const [vy0,vy1]=view?visibleInterval(loY,hiY,view.top,view.bottom,42):[loY,hiY];
+   const position=random()<.5?bounded(b,room,p.x,p.y):{x:vx0+random()*(vx1-vx0),y:vy0+random()*(vy1-vy0)};
    b.target=position;b.x=position.x;b.y=position.y;b.face=random()<.5?-1:1;
    enter(b,'warning');
   }
@@ -89,14 +99,14 @@ function advanceCow(b,room,p,ms,onDamage,onEffect){
   enter(b,b.engaged?'ready':'idle');
  }
 }
-export function advanceAnimal(b,room,p,dt,onDamage=()=>{},onEffect=()=>{},random=Math.random){
+export function advanceAnimal(b,room,p,dt,onDamage=()=>{},onEffect=()=>{},random=Math.random,view=null){
  const ms=dt*1000;b.elapsed+=ms;b.flashMs=Math.max(0,b.flashMs-ms);
  if(b.phase==='dead'){b.elapsed=Math.min(b.elapsed,CORPSE_HOLD_MS+CORPSE_FADE_MS);return;}
  if(b.phase==='dying'){
   if(b.elapsed>=(b.kind==='sparrow'?320:500))enter(b,'dead');
   return;
  }
- if(b.kind==='sparrow')advanceSparrow(b,room,p,ms,onDamage,onEffect,random);
+ if(b.kind==='sparrow')advanceSparrow(b,room,p,ms,onDamage,onEffect,random,view);
  else advanceCow(b,room,p,ms,onDamage,onEffect);
 }
 export function receiveAnimalStrike(b,room,fx,damage){
