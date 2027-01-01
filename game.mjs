@@ -22,7 +22,7 @@ export function createPlayer(){
 export function createGame(){
  const player=createPlayer();
  return {player,room:'start',camera:{x:player.x,y:player.y-DRAW_HEIGHT/2},
-  chest:{phase:'closed',elapsed:0},armed:false,attack:null,recovery:0,pending:[],combo:0,lastClick:-Infinity,clock:0};
+  chest:{phase:'closed',elapsed:0},armed:false,attack:null,effects:[],recovery:0,pending:[],combo:0,lastClick:-Infinity,clock:0};
 }
 export function pressKey(p,keys,code){
  if(!KEYS.has(code))return false;
@@ -88,7 +88,7 @@ export function currentFrame(p,attack=null){
  return {index:WALK_ORDER[Math.floor(p.elapsed/WALK_FRAME_MS)%4],flip:p.facing===1};
 }
 function startAttack(g,stage){
- g.attack={stage,facing:g.player.facing,elapsed:0,duration:ATTACK_DURATION[stage-1]};
+ g.attack={stage,facing:g.player.facing,elapsed:0,duration:ATTACK_DURATION[stage-1],effectSpawned:false};
 }
 export function clickGame(g,now=g.clock){
  if(g.room==='start'&&nearChest(g)){
@@ -107,6 +107,8 @@ export function clickGame(g,now=g.clock){
 }
 export function advanceGame(g,keys,dt){
  g.clock+=dt*1000;
+ for(const fx of g.effects)fx.elapsed+=dt*1000;
+ g.effects=g.effects.filter(fx=>fx.elapsed<fx.duration);
  const p=g.player,d=movement(p,keys),moving=!!(d.x||d.y);
  if(moving!==p.moving)p.elapsed=0;else p.elapsed+=dt*1000;
  p.moving=moving;if(moving)move(g,d.x,d.y,dt);
@@ -116,6 +118,14 @@ export function advanceGame(g,keys,dt){
  }
  if(g.attack){
   g.attack.elapsed+=dt*1000;
+  // Spawn once, at the beginning of the active slash, at a fixed WORLD position.
+  // It has no parent transform or reference to the moving sword/player.
+  if(!g.attack.effectSpawned&&g.attack.elapsed>=g.attack.duration*.28){
+   const a=g.attack,stage=a.stage,face=a.facing;
+   g.effects.push({room:g.room,stage,facing:face,x:g.player.x+face*(stage===3?94:78),
+    y:g.player.y-(stage===2?83:68),elapsed:0,duration:stage===3?320:225});
+   a.effectSpawned=true;
+  }
   if(g.attack.elapsed>=g.attack.duration){
    const finishing=g.attack.stage===3;
    g.attack=null;
@@ -129,26 +139,28 @@ export function advanceGame(g,keys,dt){
  const ease=1-Math.exp(-dt*8);
  g.camera.x+=(p.x-g.camera.x)*ease;g.camera.y+=(p.y-DRAW_HEIGHT/2-g.camera.y)*ease;
 }
-// Sword artwork is 70 units high. Its axis is 12 transparent units BELOW the pommel,
- // not within the brown grip. The pig itself keeps the original animation.
+// [phase, pivotX, pivotY, angleDeg]. Lift from the hand BEFORE the strike.
+ // The attack's high shoulder-level pivot stays in place through the actual sweep.
 export const SWORD_HEIGHT=70, SWORD_PIVOT_OFFSET=82;
-const SWORD_ANGLES=[
- [[0,25],[.20,-50],[.28,-45],[.68,148],[.82,165],[1,25]],
- [[0,25],[.20,158],[.28,149],[.68,-42],[.82,-58],[1,25]],
- [[0,25],[.24,-78],[.31,-64],[.70,174],[.84,196],[1,25]]
+const SWORD_POSES=[
+ [[0,23,-29,25],[.23,24,-78,-43],[.28,25,-78,-43],[.68,29,-78,136],[.83,29,-75,148],[1,23,-29,25]],
+ [[0,23,-29,25],[.23,28,-68,135],[.28,28,-68,135],[.68,28,-78,-30],[.83,24,-79,-43],[1,23,-29,25]],
+ [[0,23,-29,25],[.24,20,-87,-60],[.30,23,-87,-60],[.68,34,-79,143],[.82,31,-76,154],[1,23,-29,25]]
 ];
 export function swingPose(stage,t){
- const keys=SWORD_ANGLES[stage-1],q=clamp(t,0,1);let i=1;
+ const keys=SWORD_POSES[stage-1],q=clamp(t,0,1);let i=1;
  while(i<keys.length-1&&q>keys[i][0])i++;
  const a=keys[i-1],b=keys[i],u=(q-a[0])/(b[0]-a[0]),k=u*u*(3-2*u);
- const angle=(a[1]+(b[1]-a[1])*k)*Math.PI/180;
- return {x:23,y:-29,angle,tip:{x:23+Math.sin(angle)*SWORD_PIVOT_OFFSET,y:-29-Math.cos(angle)*SWORD_PIVOT_OFFSET}};
+ const mix=j=>a[j]+(b[j]-a[j])*k,x=mix(1),y=mix(2),angle=mix(3)*Math.PI/180;
+ return {x,y,angle,tip:{x:x+Math.sin(angle)*SWORD_PIVOT_OFFSET,y:y-Math.cos(angle)*SWORD_PIVOT_OFFSET}};
+}
+export function effectFrame(fx){
+ const seq=ATTACK_FRAMES[fx.stage-1];
+ if(fx.elapsed>=fx.duration)return null;
+ return seq[Math.min(seq.length-1,Math.floor(fx.elapsed/fx.duration*seq.length))];
 }
 export function attackFrame(g){
- if(!g.attack)return null;
- const a=g.attack,sequence=ATTACK_FRAMES[a.stage-1],t=a.elapsed/a.duration;
- if(t<.29||t>.96)return null;
- return sequence[Math.min(sequence.length-1,Math.floor((t-.29)/.67*sequence.length))];
+ const fx=g.effects[g.effects.length-1];return fx?effectFrame(fx):null;
 }
 function cell(ctx,img,i,cw,ch,x,y,w,h){
  ctx.drawImage(img,(i%5)*cw,Math.floor(i/5)*ch,cw,ch,x,y,w,h);
@@ -178,25 +190,21 @@ function drawSword(ctx,img,p,g){
  ctx.translate(pose.x,pose.y);ctx.rotate(pose.angle);
  ctx.drawImage(img,-15.5,-SWORD_PIVOT_OFFSET,31,SWORD_HEIGHT);ctx.restore();
 }
-function drawOriginalSlash(ctx,imgs,g){
- const a=g.attack,i=attackFrame(g);if(!a||i===null)return;
- const t=clamp(a.elapsed/a.duration,0,1);
- // The user's 10 original animation frames are the ONLY slash effect.
- // Keep their native crescent forms; place them along the blade and mirror with facing.
- const pose=swingPose(a.stage,clamp(t-.035,.29,.80)),p=g.player;
- const radius=a.stage===3?66:57;
- const cx=pose.x+Math.sin(pose.angle)*radius,cy=pose.y-Math.cos(pose.angle)*radius;
- const size=a.stage===3?1.24:1.05;
- ctx.save();ctx.translate(p.x,p.y);ctx.scale(a.facing,1);ctx.translate(cx,cy);
- ctx.globalAlpha=1;
- cell(ctx,imgs.slashes,i,180,180,-90*size,-90*size,180*size,180*size);ctx.restore();
+function drawOriginalSlashes(ctx,imgs,g){
+ for(const fx of g.effects){
+  if(fx.room!==g.room)continue;
+  const i=effectFrame(fx);if(i===null)continue;
+  const size=fx.stage===3?1.28:1.10;
+  ctx.save();ctx.translate(Math.round(fx.x),Math.round(fx.y));ctx.scale(fx.facing,1);
+  cell(ctx,imgs.slashes,i,180,180,-90*size,-90*size,180*size,180*size);ctx.restore();
+ }
 }
 function drawPig(ctx,imgs,g){
  const p=g.player,f=currentFrame(p);
  if(g.attack&&p.moving)f.flip=g.attack.facing===1;
  ctx.save();ctx.translate(Math.round(p.x),Math.round(p.y));ctx.scale(f.flip?-1:1,1);
  ctx.drawImage(imgs[FRAME_NAMES[f.index]],-DRAW_WIDTH/2,-DRAW_HEIGHT,DRAW_WIDTH,DRAW_HEIGHT);ctx.restore();
- if(g.armed){if(g.attack)drawOriginalSlash(ctx,imgs,g);drawSword(ctx,imgs.sword,p,g);}
+ if(g.armed)drawSword(ctx,imgs.sword,p,g);
  if(showQuestion(g))ctx.drawImage(imgs.question,p.x-12,p.y-DRAW_HEIGHT-40,24,36);
 }
 function render(ctx,imgs,g){
@@ -206,6 +214,7 @@ function render(ctx,imgs,g){
  // Top-down objects behind or in front based on their feet position.
  if(g.room==='start'&&g.player.y<CHEST.y){drawPig(ctx,imgs,g);drawChest(ctx,imgs,g);}
  else {if(g.room==='start')drawChest(ctx,imgs,g);drawPig(ctx,imgs,g);}
+ drawOriginalSlashes(ctx,imgs,g);
  ctx.restore();
 }
 function boot(){
