@@ -8,20 +8,19 @@
 * { box-sizing:border-box; }
 html { color-scheme:dark; }
 body { margin:0; min-height:100dvh; overflow:hidden; background:#15181d; color:#e8eaf0; font:16px system-ui,sans-serif; display:grid; place-items:center; }
-main { width:min(94vw,112dvh); }
-header { display:flex; align-items:baseline; justify-content:space-between; gap:2vw; margin-bottom:1dvh; }
-h1 { font-size:clamp(12px,2.2dvh,26px); margin:0; }
-p { margin:0; color:#b5bdc8; font-size:clamp(10px,1.6dvh,20px); }
+main { width:min(94vw,134.4dvh); }
+header { margin-bottom:1dvh; }
+h1 { font-size:clamp(24px,4.4dvh,52px); line-height:1.12; margin:0; }
 canvas { display:block; width:100%; aspect-ratio:8/5; height:auto; background:#000; image-rendering:pixelated; cursor:default; touch-action:none; }
-#status { margin-top:1dvh; min-height:1.4em; }
+#status { position:absolute; width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap; }
 </style>
 </head>
 <body>
 <main>
-<header><h1>띠욱이의 모험</h1><p>W A S D · 이동 / 좌클릭 · 상호작용·공격</p></header>
-<canvas id="game" width="960" height="600" aria-label="게임 화면"></canvas>
+<header><h1>띠욱이의 모험</h1></header>
+<canvas id="game" width="960" height="600" aria-label="게임 화면. WASD로 이동, 좌클릭으로 상호작용 및 공격"></canvas>
 <p id="status" role="status">게임 불러오는 중…</p>
 </main>
-<script type="module" src="./game.mjs?v=2"></script>
+<script type="module" src="./game.mjs?v=3"></script>
 </body>
 </html>

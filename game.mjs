@@ -15,13 +15,14 @@ export const ROOMS={
 export const CHEST={x:405,y:405};
 const CHEST_FRAME_MS=86, ATTACK_FRAMES=[[0,1,2],[3,4,5],[6,7,8,9]], ATTACK_DURATION=[330,330,440];
 const ITEM_REACH=116, COMBO_WINDOW=1000;
+export const FINISHER_RECOVERY_MS=200;
 export function createPlayer(){
  return {x:405,y:620,facing:-1,moving:false,elapsed:0,horizontalInput:0};
 }
 export function createGame(){
  const player=createPlayer();
  return {player,room:'start',camera:{x:player.x,y:player.y-DRAW_HEIGHT/2},
-  chest:{phase:'closed',elapsed:0},armed:false,attack:null,pending:[],combo:0,lastClick:-Infinity,clock:0};
+  chest:{phase:'closed',elapsed:0},armed:false,attack:null,recovery:0,pending:[],combo:0,lastClick:-Infinity,clock:0};
 }
 export function pressKey(p,keys,code){
  if(!KEYS.has(code))return false;
@@ -98,10 +99,10 @@ export function clickGame(g,now=g.clock){
   }
  }
  if(!g.armed)return 'none';
- if(g.attack&&g.pending.length>=2)return 'busy';
+ if((g.attack||g.recovery>0)&&g.pending.length>=2)return 'busy';
  const stage=now-g.lastClick>=COMBO_WINDOW?1:(g.combo%3)+1;
  g.combo=stage;g.lastClick=now;
- if(g.attack)g.pending.push(stage);else startAttack(g,stage);
+ if(g.attack||g.recovery>0)g.pending.push(stage);else startAttack(g,stage);
  return 'attack-'+stage;
 }
 export function advanceGame(g,keys,dt){
@@ -116,16 +117,40 @@ export function advanceGame(g,keys,dt){
  if(g.attack){
   g.attack.elapsed+=dt*1000;
   if(g.attack.elapsed>=g.attack.duration){
-   g.attack=null;if(g.pending.length)startAttack(g,g.pending.shift());
+   const finishing=g.attack.stage===3;
+   g.attack=null;
+   if(finishing)g.recovery=FINISHER_RECOVERY_MS;
+   else if(g.pending.length)startAttack(g,g.pending.shift());
   }
+ } else if(g.recovery>0){
+  g.recovery=Math.max(0,g.recovery-dt*1000);
+  if(g.recovery===0&&g.pending.length)startAttack(g,g.pending.shift());
  }
  const ease=1-Math.exp(-dt*8);
  g.camera.x+=(p.x-g.camera.x)*ease;g.camera.y+=(p.y-DRAW_HEIGHT/2-g.camera.y)*ease;
 }
+// Hand positions, sword angle and body lean are authored in forward-facing coordinates.
+// Timing is wind-up -> wide swing -> follow-through -> settle, with different directions per hit.
+const SWING_POSES=[
+ [[0,31,-47,25,0],[.18,5,-110,-42,-3],[.30,14,-116,-12,-2],[.47,47,-87,65,5],[.66,39,-38,145,5],[.82,24,-32,172,2],[1,31,-47,25,0]],
+ [[0,31,-47,25,0],[.18,24,-32,159,-2],[.29,38,-41,132,0],[.47,49,-73,78,4],[.67,19,-112,-10,4],[.82,5,-106,-38,1],[1,31,-47,25,0]],
+ [[0,31,-47,25,0],[.23,-4,-116,-70,-5],[.34,8,-119,-25,-2],[.49,51,-102,53,7],[.65,56,-50,123,9],[.79,29,-33,168,5],[1,31,-47,25,0]]
+];
+const easeInOut=t=>t*t*(3-2*t);
+export function swingPose(stage,t){
+ const keys=SWING_POSES[stage-1],q=clamp(t,0,1);
+ let i=1;while(i<keys.length-1&&q>keys[i][0])i++;
+ const a=keys[i-1],b=keys[i],k=easeInOut((q-a[0])/(b[0]-a[0]));
+ const mix=j=>a[j]+(b[j]-a[j])*k;
+ const x=mix(1),y=mix(2),angle=mix(3)*Math.PI/180,lean=mix(4);
+ const tip={x:x+Math.sin(angle)*57,y:y-Math.cos(angle)*57};
+ return {x,y,angle,lean,tip};
+}
 export function attackFrame(g){
  if(!g.attack)return null;
- const a=g.attack,sequence=ATTACK_FRAMES[a.stage-1];
- return sequence[Math.min(sequence.length-1,Math.floor(a.elapsed/a.duration*sequence.length))];
+ const a=g.attack,sequence=ATTACK_FRAMES[a.stage-1],t=a.elapsed/a.duration;
+ if(t<.26||t>.94)return null;
+ return sequence[Math.min(sequence.length-1,Math.floor((t-.26)/.68*sequence.length))];
 }
 function cell(ctx,img,i,cw,ch,x,y,w,h){
  ctx.drawImage(img,(i%5)*cw,Math.floor(i/5)*ch,cw,ch,x,y,w,h);
@@ -148,31 +173,73 @@ function drawChest(ctx,imgs,g){
  }
 }
 function drawSword(ctx,img,p,g){
- const a=g.attack,face=a?a.facing:p.facing,phase=a?clamp(a.elapsed/a.duration,0,1):0;
- let angle=face*.40;
- if(a){
-  // One blade pivots about the actual hand, rather than about its center.
-  const span=a.stage===3?2.65:2.1;
-  const swing=a.stage===2?span*(1-phase)-.65:-.85+span*phase;
-  angle=face*swing;
+ const face=p.facing,handX=p.x+face*(p.moving?29:31),handY=p.y-45;
+ ctx.save();ctx.translate(Math.round(handX),Math.round(handY));ctx.rotate(face*.40);
+ ctx.drawImage(img,-15.5,-70*.81,31,70);ctx.restore();
+}
+function strokeLimb(ctx,shoulder,elbow,hand){
+ // Pixel-style silhouette with a two-joint arm and separate hoof around the grip.
+ ctx.lineCap='square';ctx.lineJoin='bevel';
+ const path=()=>{ctx.beginPath();ctx.moveTo(shoulder.x,shoulder.y);ctx.lineTo(elbow.x,elbow.y);ctx.lineTo(hand.x,hand.y);};
+ ctx.lineWidth=13;ctx.strokeStyle='#26170f';path();ctx.stroke();
+ ctx.lineWidth=8.5;ctx.strokeStyle='#f8aac9';path();ctx.stroke();
+ ctx.save();ctx.translate(hand.x,hand.y);
+ ctx.rotate(Math.atan2(hand.y-elbow.y,hand.x-elbow.x)-Math.PI/2);
+ ctx.fillStyle='#26170f';ctx.fillRect(-7,-7,14,14);
+ ctx.fillStyle='#a17a78';ctx.fillRect(-4.5,-4.5,9,9);ctx.restore();
+}
+function bladePoint(p,r){return{x:p.x+Math.sin(p.angle)*r,y:p.y-Math.cos(p.angle)*r};}
+function traceBlade(ctx,stage,t){
+ // The streak is generated from the *same* sword-tip trajectory as the visible blade.
+ // It cannot appear before the strike or drift independently of the blade.
+ if(t<.28||t>.91)return;
+ const end=Math.min(t,.79),start=Math.max(.28,end-.24);
+ if(end<=start)return;
+ const alpha=clamp((.91-t)/.12,0,1);
+ const samples=[];
+ for(let i=0;i<=12;i++)samples.push(swingPose(stage,start+(end-start)*i/12));
+ const size=stage===3?25:16;
+ for(const layer of [{outer:65,inner:65-size,color:'#e99b0c',alpha:.52},{outer:61,inner:61-size*.55,color:'#ffe335',alpha:.8},{outer:57,inner:57-size*.28,color:'#fff8bc',alpha:.95}]){
+  ctx.beginPath();const a=bladePoint(samples[0],layer.outer);ctx.moveTo(a.x,a.y);
+  for(const p of samples.slice(1)){const v=bladePoint(p,layer.outer);ctx.lineTo(v.x,v.y);}
+  for(const p of [...samples].reverse()){const v=bladePoint(p,layer.inner);ctx.lineTo(v.x,v.y);}
+  ctx.closePath();ctx.globalAlpha=alpha*layer.alpha;ctx.fillStyle=layer.color;ctx.fill();
  }
- // Same hand position on the right or left, corresponding to the flipped character.
- const handX=p.x+face*(p.moving||a?29:31),handY=p.y-45;
- const w=31,h=70;
- ctx.save();ctx.translate(Math.round(handX),Math.round(handY));ctx.rotate(angle);
- ctx.drawImage(img,-w/2,-h*.81,w,h);ctx.restore();
+ ctx.globalAlpha=1;
+}
+function animatedAttack(ctx,imgs,g){
+ const a=g.attack,p=g.player,t=clamp(a.elapsed/a.duration,0,1),pose=swingPose(a.stage,t),face=a.facing;
+ ctx.save();ctx.translate(Math.round(p.x),Math.round(p.y));ctx.scale(face,1);
+ // Base art faces left; the forward coordinate system faces right.
+ ctx.save();ctx.translate(pose.lean,0);ctx.scale(-1,1);
+ ctx.drawImage(imgs['attack-body'],-DRAW_WIDTH/2,-DRAW_HEIGHT,DRAW_WIDTH,DRAW_HEIGHT);ctx.restore();
+ traceBlade(ctx,a.stage,t);
+ const index=attackFrame(g);
+ if(index!==null){
+  // Original pixel effect frames are anchored near the moving blade, as highlights of the actual trail.
+  const anchor=swingPose(a.stage,Math.min(.72,Math.max(.35,t-.075)));
+  const near=bladePoint(anchor,42),scale=a.stage===3?1.12:.82;
+  ctx.save();ctx.translate(near.x,near.y);ctx.rotate((anchor.angle-Math.PI/2)*.62);
+  ctx.globalAlpha=t>.8?clamp((.94-t)/.14,0,1)*.65:.65;
+  cell(ctx,imgs.slashes,index,180,180,-90*scale,-90*scale,180*scale,180*scale);ctx.restore();
+ }
+ const shoulder={x:15+pose.lean,y:-70};
+ const hand={x:pose.x,y:pose.y};
+ const dx=hand.x-shoulder.x,dy=hand.y-shoulder.y,n=Math.max(1,Math.hypot(dx,dy));
+ const bend=7*(1-Math.min(n/52,.85));
+ const elbow={x:(shoulder.x+hand.x)/2-dy/n*bend,y:(shoulder.y+hand.y)/2+dx/n*bend};
+ strokeLimb(ctx,shoulder,elbow,hand);
+ ctx.save();ctx.translate(hand.x,hand.y);ctx.rotate(pose.angle);
+ ctx.drawImage(imgs.sword,-15.5,-70*.81,31,70);ctx.restore();ctx.restore();
 }
 function drawPig(ctx,imgs,g){
- const p=g.player,f=currentFrame(p,g.attack);
+ const p=g.player;
+ if(g.attack){animatedAttack(ctx,imgs,g);return;}
+ const f=currentFrame(p);
  ctx.save();ctx.translate(Math.round(p.x),Math.round(p.y));ctx.scale(f.flip?-1:1,1);
  ctx.drawImage(imgs[FRAME_NAMES[f.index]],-DRAW_WIDTH/2,-DRAW_HEIGHT,DRAW_WIDTH,DRAW_HEIGHT);ctx.restore();
  if(g.armed)drawSword(ctx,imgs.sword,p,g);
  if(showQuestion(g))ctx.drawImage(imgs.question,p.x-12,p.y-DRAW_HEIGHT-40,24,36);
- if(g.attack){
-  const a=g.attack,i=attackFrame(g);
-  ctx.save();ctx.translate(p.x+a.facing*78,p.y-79);ctx.scale(a.facing===1?1:-1,1);
-  cell(ctx,imgs.slashes,i,180,180,-90,-90,180,180);ctx.restore();
- }
 }
 function render(ctx,imgs,g){
  ctx.imageSmoothingEnabled=false;ctx.fillStyle='#000';ctx.fillRect(0,0,WIDTH,HEIGHT);
@@ -191,10 +258,10 @@ function boot(){
  window.addEventListener('blur',()=>keys.clear());
  document.addEventListener('visibilitychange',()=>{if(document.hidden)keys.clear();});
  canvas.addEventListener('pointerdown',e=>{if(e.button===0){e.preventDefault();clickGame(g,performance.now());}});
- const names=[...FRAME_NAMES,'room-square','room-rect','wall-h','wall-v','chests','question','sword','slashes'];
+ const names=[...FRAME_NAMES,'attack-body','room-square','room-rect','wall-h','wall-v','chests','question','sword','slashes'];
  Promise.all(names.map(name=>new Promise((resolve,reject)=>{
   const im=new Image();im.onload=()=>resolve([name,im]);im.onerror=()=>reject(name);
-  im.src='./assets/'+name+(FRAME_NAMES.includes(name)?'.png?v=1':'.webp?v=2');
+  im.src='./assets/'+name+(name==='attack-body'?'.png?v=3':FRAME_NAMES.includes(name)?'.png?v=1':'.webp?v=2');
  }))).then(entries=>{
   const imgs=Object.fromEntries(entries);let prev=null,lastStatus='';
   function tick(time){
