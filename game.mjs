@@ -19,14 +19,14 @@ export const CHEST={x:405,y:405};
 const CHEST_FRAME_MS=86, ATTACK_FRAMES=[[3,4,5],[3,4,5],[6,7,8,9]], ATTACK_DURATION=[330,330,440];
 const ITEM_REACH=116, COMBO_WINDOW=1200;
 export const FINISHER_RECOVERY_MS=400;
-export const THIRD_HOLD_MS=1000, THIRD_CANCEL_MS=3000;
+export const THIRD_HOLD_MS=1000, THIRD_CANCEL_MS=3000, CLICK_HOLD_THRESHOLD_MS=120;
 export function createPlayer(){
  return {x:405,y:620,facing:-1,moving:false,elapsed:0,horizontalInput:0};
 }
 export function createGame(){
  const player=createPlayer();
  return {player,stats:createStats(),room:'start',boar:createBoar(),camera:{x:player.x,y:player.y-DRAW_HEIGHT/2},
-  chest:{phase:'closed',elapsed:0},armed:false,attack:null,heldThird:null,buttonHeld:false,autoChain:false,pointer:null,effects:[],damageNumbers:[],recovery:0,pending:[],combo:0,lastClick:-Infinity,clock:0};
+  chest:{phase:'closed',elapsed:0},armed:false,attack:null,heldThird:null,buttonHeld:false,press:null,pointer:null,effects:[],damageNumbers:[],recovery:0,pending:[],combo:0,lastClick:-Infinity,clock:0};
 }
 export function pressKey(p,keys,code){
  if(!KEYS.has(code))return false;
@@ -148,32 +148,45 @@ export function updatePointerAim(g,target){
   g.attack.aim=charge.aim;g.attack.facing=charge.aim.facing;
  }
 }
+// Short mouse presses are normal combo attacks. A held press is a distinct
+// charge gesture from ANY combo stage; no preceding swings or automatic chaining.
 export function beginPointerAttack(g,now=g.clock,target=null){
  if(g.buttonHeld)return 'holding';
- g.buttonHeld=true;g.autoChain=false;g.pointer=target;
- const result=clickGame(g,now,target,true);
- g.autoChain=result.startsWith('attack-');
- return result;
+ g.buttonHeld=true;g.pointer=target;g.press=null;
+ if(!g.armed){
+  if(g.room==='start'&&nearChest(g)&&g.chest.phase==='loot'){
+   g.chest.phase='empty';g.armed=true;
+  }else return clickGame(g,now,target,false);
+ }
+ g.press={pressedAt:now,chargeStarted:false};
+ return 'attack-input';
+}
+function beginStandaloneCharge(g,now){
+ if(!g.press||g.press.chargeStarted||g.heldThird)return;
+ g.press.chargeStarted=true;
+ const aim=aimFromTarget(g.player,g.pointer);
+ const charge={pressedAt:g.press.pressedAt,released:false,charged:false,aim};
+ g.heldThird=charge;g.combo=0;g.lastClick=-Infinity;
+ // A deliberate hold replaces buffered taps, but doesn't cancel a swing already
+ // in progress or bypass the genuine finisher recovery.
+ g.pending=[];
+ if(g.attack||g.recovery>0)g.pending.push({stage:3,aim,charge});
+ else startAttack(g,3,aim,charge);
 }
 export function endPointerAttack(g,now=g.clock,target=null,cancelled=false){
  if(target)updatePointerAim(g,target);
- g.buttonHeld=false;g.autoChain=false;
+ const press=g.press;
+ if(press&&!press.chargeStarted&&!cancelled&&now-press.pressedAt>=CLICK_HOLD_THRESHOLD_MS)beginStandaloneCharge(g,now);
+ g.buttonHeld=false;g.press=null;
+ if(press&&!press.chargeStarted&&!cancelled){clickGame(g,now,g.pointer,false);return false;}
  return releaseAttack(g,now,cancelled);
-}
-function continueHeldCombo(g,finishedStage,now){
- if(!g.buttonHeld||!g.autoChain||finishedStage>=3)return;
- const stage=finishedStage+1,aim=aimFromTarget(g.player,g.pointer);
- const charge=stage===3?{pressedAt:now,released:false,charged:false,aim}:null;
- if(charge)g.heldThird=charge;
- g.combo=stage;g.lastClick=now;
- startAttack(g,stage,aim,charge);
 }
 // Cancel a reserved or already raised third without generating a slash.
 function cancelThird(g){
  const charge=g.heldThird;if(!charge)return false;
  if(g.attack?.charge===charge)g.attack=null;
  g.pending=g.pending.filter(next=>next.charge!==charge);
- g.heldThird=null;g.autoChain=false;g.combo=0;g.lastClick=-Infinity;
+ g.heldThird=null;g.combo=0;g.lastClick=-Infinity;
  return true;
 }
 export function releaseAttack(g,now=g.clock,cancelled=false){
@@ -189,7 +202,9 @@ export function releaseAttack(g,now=g.clock,cancelled=false){
 export function advanceGame(g,keys,dt,now=g.clock+dt*1000){
  g.clock+=dt*1000;
  g.damageNumbers=advanceDamageNumbers(g.damageNumbers,dt);
- advanceStats(g.stats,dt);payCharge(g.stats,g.heldThird,now);
+ advanceStats(g.stats,dt);
+ if(g.buttonHeld&&g.press&&!g.press.chargeStarted&&now-g.press.pressedAt>=CLICK_HOLD_THRESHOLD_MS)beginStandaloneCharge(g,now);
+ payCharge(g.stats,g.heldThird,now);
  if(g.heldThird&&!g.heldThird.released&&now-g.heldThird.pressedAt>=THIRD_CANCEL_MS)cancelThird(g);
  for(const fx of g.effects)fx.elapsed+=dt*1000;
  g.effects=g.effects.filter(fx=>fx.elapsed<fx.duration);
@@ -218,7 +233,7 @@ export function advanceGame(g,keys,dt,now=g.clock+dt*1000){
    g.attack=null;
    if(finishing)g.recovery=FINISHER_RECOVERY_MS;
    else if(g.pending.length){const next=g.pending.shift();startQueuedAttack(g,next);}
-   else continueHeldCombo(g,finishedStage,now);
+
   }
  } else if(g.recovery>0){
   g.recovery=Math.max(0,g.recovery-dt*1000);
@@ -418,7 +433,7 @@ function boot(){
    const dt=prev===null?0:Math.min((time-prev)/1000,.05);prev=time;
    if(point)updatePointerAim(g,worldTarget());
    advanceGame(g,keys,dt,time);render(ctx,imgs,g);
-   const msg=g.chest.phase==='opening'?'보물상자를 여는 중…':g.armed?(g.heldThird?'3타 차징 중 · 마우스를 놓아 발동':'좌클릭 · 검 공격'):g.chest.phase==='loot'&&nearChest(g)?'좌클릭 · 검 장착':showQuestion(g)?'좌클릭 · 상자 열기':'W A S D · 이동';
+   const msg=g.chest.phase==='opening'?'보물상자를 여는 중…':g.armed?(g.heldThird?'차징 중 · 마우스를 놓아 발동':'좌클릭 · 검 공격'):g.chest.phase==='loot'&&nearChest(g)?'좌클릭 · 검 장착':showQuestion(g)?'좌클릭 · 상자 열기':'W A S D · 이동';
    const values=g.stats;
    const full=msg+' · 체력 '+values.health.value+'/'+values.health.max+' · 보호막 '+values.shield.value+'/'+values.shield.max+' · 마나 '+values.mana.value+'/'+values.mana.max;
    if(full!==lastStatus){status.textContent=full;lastStatus=full;}
