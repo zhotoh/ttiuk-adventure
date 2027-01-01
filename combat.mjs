@@ -107,7 +107,7 @@ export function drawHUD(ctx,imgs,stats){
 
 // One number per registered hit; ballistic flight remains in world space.
 export const STRIKE_DAMAGE=[2,1,4],CHARGED_DAMAGE=8;
-export const strikeDamage=fx=>fx.stage===3&&fx.charged?CHARGED_DAMAGE:STRIKE_DAMAGE[fx.stage-1];
+export const strikeDamage=(fx,multiplier=1)=>Math.max(1,Math.round((fx.stage===3&&fx.charged?CHARGED_DAMAGE:STRIKE_DAMAGE[fx.stage-1])*multiplier));
 export function createDamageNumber(room,x,y,value,random=Math.random){
  const direction=random()<.5?-1:1;
  return {room,x,y,value,vx:direction*(38+random()*90),vy:-145-random()*85,age:0,duration:.9};

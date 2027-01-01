@@ -1,5 +1,6 @@
 import {createBoar,advanceBoar,drawBoarWarning,drawBoar,receiveBoarStrike} from './boar.mjs?v=14';
-import {createStats,advanceStats,damagePlayer,cameraShake,payCharge,dashHitsPlayer,drawHUD,STRIKE_DAMAGE,strikeDamage,createDamageNumber,advanceDamageNumbers,drawDamageNumbers} from './combat.mjs?v=16';
+import {createSlime,advanceSlime,receiveSlimeStrike,drawSlime,spawnEnemyEffect,advanceEnemyEffects,drawEnemyEffects} from './slime.mjs?v=17';
+import {createStats,advanceStats,damagePlayer,cameraShake,payCharge,dashHitsPlayer,drawHUD,STRIKE_DAMAGE,strikeDamage,createDamageNumber,advanceDamageNumbers,drawDamageNumbers} from './combat.mjs?v=17';
 export const WIDTH=960, HEIGHT=600, DRAW_WIDTH=96*.9, DRAW_HEIGHT=160*.9, SPEED=215*1.3;
 export const VIEW_RANGE=1.3, VIEW_ZOOM=1/VIEW_RANGE;
 export const IDLE_FRAME_MS=420, WALK_FRAME_MS=115, WALK_ORDER=[2,3,2,4];
@@ -11,7 +12,10 @@ export const ROOMS={
  start:{w:810,h:810,asset:'room-square',north:'field',south:null,west:null,east:null,
   openings:{north:[.456,.543],south:[.456,.543],west:[.429,.547],east:[.429,.547]},
   wall:{left:29,right:29,top:41,bottom:40}},
- field:{w:1320,h:800,asset:'room-rect',north:null,south:'start',west:null,east:null,
+ field:{w:1320,h:800,asset:'room-rect',north:'slime-field',south:'start',west:null,east:null,
+  openings:{north:[.463,.537],south:[.463,.537],west:[.439,.562],east:[.439,.562]},
+  wall:{left:29,right:29,top:43,bottom:43}},
+ 'slime-field':{w:1320,h:800,asset:'room-rect',north:null,south:'field',west:null,east:null,
   openings:{north:[.463,.537],south:[.463,.537],west:[.439,.562],east:[.439,.562]},
   wall:{left:29,right:29,top:43,bottom:43}}
 };
@@ -25,7 +29,7 @@ export function createPlayer(){
 }
 export function createGame(){
  const player=createPlayer();
- return {player,stats:createStats(),room:'start',boar:createBoar(),camera:{x:player.x,y:player.y-DRAW_HEIGHT/2},
+ return {player,stats:createStats(),room:'start',boar:createBoar(),slime:createSlime(),enemyEffects:[],attackModifiers:{damage:1,speed:1},camera:{x:player.x,y:player.y-DRAW_HEIGHT/2},
   chest:{phase:'closed',elapsed:0},armed:false,attack:null,heldThird:null,buttonHeld:false,press:null,pointer:null,effects:[],damageNumbers:[],recovery:0,pending:[],combo:0,lastClick:-Infinity,clock:0};
 }
 export function pressKey(p,keys,code){
@@ -109,7 +113,7 @@ export function pointerTarget(g,rect,clientX,clientY){
 }
 function startAttack(g,stage,aim=aimFromTarget(g.player),charge=null){
  if(charge?.aim)aim=charge.aim;
- g.attack={stage,aim,facing:aim.facing,elapsed:0,duration:ATTACK_DURATION[stage-1],effectSpawned:false,charge};
+ g.attack={stage,aim,facing:aim.facing,elapsed:0,duration:ATTACK_DURATION[stage-1]/Math.max(.1,g.attackModifiers.speed),effectSpawned:false,charge};
 }
 // Refresh a buffered strike from the live cursor when it is actually started.
  // A charged third released before starting keeps the direction chosen on release.
@@ -201,7 +205,7 @@ export function releaseAttack(g,now=g.clock,cancelled=false){
 }
 export function advanceGame(g,keys,dt,now=g.clock+dt*1000){
  g.clock+=dt*1000;
- g.damageNumbers=advanceDamageNumbers(g.damageNumbers,dt);
+ g.damageNumbers=advanceDamageNumbers(g.damageNumbers,dt);g.enemyEffects=advanceEnemyEffects(g.enemyEffects,dt);
  advanceStats(g.stats,dt);
  if(g.buttonHeld&&g.press&&!g.press.chargeStarted&&now-g.press.pressedAt>=CLICK_HOLD_THRESHOLD_MS)beginStandaloneCharge(g,now);
  payCharge(g.stats,g.heldThird,now);
@@ -225,7 +229,7 @@ export function advanceGame(g,keys,dt,now=g.clock+dt*1000){
    const a=g.attack,stage=a.stage,aim=a.aim,charged=stage===3&&!!a.charge?.charged;
    const distance=slashDistance(stage,charged);
    g.effects.push({room:g.room,stage,aim,facing:aim.facing,x:g.player.x+aim.x*distance,
-     y:g.player.y-DRAW_HEIGHT/2+aim.y*distance,scale:slashScale(stage,charged),charged,elapsed:0,duration:stage===3?320:225});
+     y:g.player.y-DRAW_HEIGHT/2+aim.y*distance,scale:slashScale(stage,charged),charged,damage:strikeDamage({stage,charged},g.attackModifiers.damage),elapsed:0,duration:stage===3?320:225});
    a.effectSpawned=true;
   }
   if(g.attack.elapsed>=g.attack.duration){
@@ -248,8 +252,23 @@ export function advanceGame(g,keys,dt,now=g.clock+dt*1000){
   for(const fx of g.effects){
    if(b.phase==='dead'||fx.room!=='field'||fx.boarHit||!slashHitsBoar(fx,b))continue;
    fx.boarHit=true;
-   const damage=receiveBoarStrike(b,ROOMS.field,p,fx,strikeDamage(fx));
-   if(damage>0)g.damageNumbers.push(createDamageNumber(g.room,b.x,b.y-100,damage));
+   const damage=receiveBoarStrike(b,ROOMS.field,p,fx,fx.damage??strikeDamage(fx));
+   if(damage>0){
+    g.damageNumbers.push(createDamageNumber(g.room,b.x,b.y-100,damage));
+    if(b.phase==='dead')g.enemyEffects.push(spawnEnemyEffect(g.room,'boar-death',b.x,b.y));
+   }
+  }
+ }else if(g.room==='slime-field'){
+  const b=g.slime,r=ROOMS[g.room];
+  advanceSlime(b,r,p,dt,damage=>damagePlayer(g.stats,damage),(kind,x,y)=>g.enemyEffects.push(spawnEnemyEffect(g.room,kind,x,y)));
+  for(const fx of g.effects){
+   if(b.phase==='dead'||fx.room!==g.room||fx.slimeHit||!slashHitsSlime(fx,b))continue;
+   fx.slimeHit=true;
+   const damage=receiveSlimeStrike(b,r,fx,fx.damage??strikeDamage(fx));
+   if(damage>0){
+    g.damageNumbers.push(createDamageNumber(g.room,b.x,b.y-58,damage));
+    if(b.phase==='dead')g.enemyEffects.push(spawnEnemyEffect(g.room,'slime-death',b.x,b.y));
+   }
   }
  }
  const ease=1-Math.exp(-dt*8);
@@ -297,6 +316,10 @@ export function slashHitsBoar(fx,boar){
  // The crescent has a smaller longitudinal reach than its full transparent cell.
  const half=halfFrameWidth(fx.stage)*fx.scale;
  return Math.abs(forward)<=half+42&&Math.abs(side)<=70*fx.scale+36;
+}
+export function slashHitsSlime(fx,slime){
+ const x=slime.x-fx.x,y=slime.y-31-fx.y,forward=x*fx.aim.x+y*fx.aim.y,side=-x*fx.aim.y+y*fx.aim.x;
+ return Math.abs(forward)<=halfFrameWidth(fx.stage)*fx.scale+27&&Math.abs(side)<=70*fx.scale+25;
 }
 export function effectFrame(fx){
  const seq=ATTACK_FRAMES[fx.stage-1];
@@ -383,8 +406,11 @@ function render(ctx,imgs,g){
  else if(g.room==='field'){
   if(g.boar.y<=g.player.y){drawBoar(ctx,imgs,g.boar);drawPig(ctx,imgs,g);}
   else {drawPig(ctx,imgs,g);drawBoar(ctx,imgs,g.boar);}
+ }else if(g.room==='slime-field'){
+  if(g.slime.y<=g.player.y){drawSlime(ctx,imgs,g.slime);drawPig(ctx,imgs,g);}
+  else {drawPig(ctx,imgs,g);drawSlime(ctx,imgs,g.slime);}
  } else {if(g.room==='start')drawChest(ctx,imgs,g);drawPig(ctx,imgs,g);}
- drawOriginalSlashes(ctx,imgs,g);drawDamageNumbers(ctx,g.damageNumbers,g.room);
+ drawEnemyEffects(ctx,imgs,g.enemyEffects,g.room);drawOriginalSlashes(ctx,imgs,g);drawDamageNumbers(ctx,g.damageNumbers,g.room);
  ctx.restore();drawHUD(ctx,imgs,g.stats);
 }
 function boot(){
@@ -417,14 +443,14 @@ function boot(){
  window.addEventListener('pointerup',e=>{if(e.button===0&&activePointer!==null)end(e);});
  window.addEventListener('pointercancel',e=>{if(activePointer!==null)end(e,true);});
  canvas.addEventListener('lostpointercapture',e=>{if(activePointer!==null&&g.buttonHeld)end(e,true);});
- const names=[...FRAME_NAMES,'room-square','room-rect','wall-h','wall-v','chests','question','sword','slashes','boar','boar-dash','boar-warning','boar-hit','hud-frame','hud-bars'];
+ const names=[...FRAME_NAMES,'room-square','room-rect','wall-h','wall-v','chests','question','sword','slashes','boar','boar-dash','boar-warning','boar-hit','hud-frame','hud-bars','boar-death','slime','slime-fx','slime-hit'];
  Promise.all(names.map(name=>new Promise((resolve,reject)=>{
   const im=new Image();im.onload=()=>resolve([name,im]);im.onerror=()=>reject(name);
-  im.src='./assets/'+name+(FRAME_NAMES.includes(name)?'.png?v=1':name.startsWith('hud-')?'.webp?v=13':name==='boar-hit'?'.webp?v=11':name.startsWith('boar')?'.webp?v=10':'.webp?v=2');
+  im.src='./assets/'+name+(FRAME_NAMES.includes(name)?'.png?v=1':name.startsWith('slime')||name==='boar-death'?'.webp?v=17':name.startsWith('hud-')?'.webp?v=13':name==='boar-hit'?'.webp?v=11':name.startsWith('boar')?'.webp?v=10':'.webp?v=2');
  }))).then(entries=>{
   const imgs=Object.fromEntries(entries);let prev=null,lastStatus='';
   // Cache the red-tinted sprites once; no per-frame canvas allocation.
-  for(const name of [...FRAME_NAMES,'boar']){
+  for(const name of [...FRAME_NAMES,'boar','slime']){
    const img=imgs[name],c=document.createElement('canvas');c.width=img.width;c.height=img.height;
    const t=c.getContext('2d');t.drawImage(img,0,0);t.globalCompositeOperation='source-atop';
    t.fillStyle='rgba(228,40,32,.48)';t.fillRect(0,0,c.width,c.height);imgs[name+'-hurt']=c;
