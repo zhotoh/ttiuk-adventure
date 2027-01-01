@@ -1,4 +1,5 @@
-import {createBoar,advanceBoar,drawBoarWarning,drawBoar,hitBoar} from './boar.mjs?v=12';
+import {createBoar,advanceBoar,drawBoarWarning,drawBoar,receiveBoarStrike} from './boar.mjs?v=13';
+import {createStats,advanceStats,damagePlayer,cameraShake,payCharge,dashHitsPlayer,drawHUD,STAT_KEYS} from './combat.mjs?v=13';
 export const WIDTH=960, HEIGHT=600, DRAW_WIDTH=96*.9, DRAW_HEIGHT=160*.9, SPEED=215*1.3;
 export const VIEW_RANGE=1.3, VIEW_ZOOM=1/VIEW_RANGE;
 export const IDLE_FRAME_MS=420, WALK_FRAME_MS=115, WALK_ORDER=[2,3,2,4];
@@ -24,7 +25,7 @@ export function createPlayer(){
 }
 export function createGame(){
  const player=createPlayer();
- return {player,room:'start',boar:createBoar(),camera:{x:player.x,y:player.y-DRAW_HEIGHT/2},
+ return {player,stats:createStats(),room:'start',boar:createBoar(),camera:{x:player.x,y:player.y-DRAW_HEIGHT/2},
   chest:{phase:'closed',elapsed:0},armed:false,attack:null,heldThird:null,buttonHeld:false,autoChain:false,pointer:null,effects:[],recovery:0,pending:[],combo:0,lastClick:-Infinity,clock:0};
 }
 export function pressKey(p,keys,code){
@@ -97,9 +98,14 @@ export function aimFromTarget(p,target){
  const heading=Math.atan2(y,x),rotation=heading-(facing===-1?Math.PI:0);
  return {x,y,facing,rotation};
 }
+function cameraOrigin(g){
+ const shake=cameraShake(g.stats,g.clock);
+ return {x:Math.round(WIDTH/2-g.camera.x*VIEW_ZOOM+shake.x),y:Math.round(HEIGHT/2-g.camera.y*VIEW_ZOOM+shake.y)};
+}
 export function pointerTarget(g,rect,clientX,clientY){
- return {x:((clientX-rect.left)*WIDTH/rect.width-Math.round(WIDTH/2-g.camera.x*VIEW_ZOOM))/VIEW_ZOOM,
-  y:((clientY-rect.top)*HEIGHT/rect.height-Math.round(HEIGHT/2-g.camera.y*VIEW_ZOOM))/VIEW_ZOOM};
+ const o=cameraOrigin(g);
+ return {x:((clientX-rect.left)*WIDTH/rect.width-o.x)/VIEW_ZOOM,
+  y:((clientY-rect.top)*HEIGHT/rect.height-o.y)/VIEW_ZOOM};
 }
 function startAttack(g,stage,aim=aimFromTarget(g.player),charge=null){
  if(charge?.aim)aim=charge.aim;
@@ -172,8 +178,9 @@ function cancelThird(g){
 }
 export function releaseAttack(g,now=g.clock,cancelled=false){
  const charge=g.heldThird;if(!charge)return false;
+ payCharge(g.stats,charge,now);
  if(cancelled||now-charge.pressedAt>=THIRD_CANCEL_MS){cancelThird(g);return false;}
- charge.charged=now-charge.pressedAt>=THIRD_HOLD_MS;
+ charge.charged=now-charge.pressedAt>=THIRD_HOLD_MS&&charge.paidSteps===2;
  charge.released=true;g.heldThird=null;
  // The reserved third attack doesn't time out while being held.
  g.lastClick=now;
@@ -181,6 +188,7 @@ export function releaseAttack(g,now=g.clock,cancelled=false){
 }
 export function advanceGame(g,keys,dt,now=g.clock+dt*1000){
  g.clock+=dt*1000;
+ advanceStats(g.stats,dt);payCharge(g.stats,g.heldThird,now);
  if(g.heldThird&&!g.heldThird.released&&now-g.heldThird.pressedAt>=THIRD_CANCEL_MS)cancelThird(g);
  for(const fx of g.effects)fx.elapsed+=dt*1000;
  g.effects=g.effects.filter(fx=>fx.elapsed<fx.duration);
@@ -216,11 +224,15 @@ export function advanceGame(g,keys,dt,now=g.clock+dt*1000){
   if(g.recovery===0&&g.pending.length){const next=g.pending.shift();startQueuedAttack(g,next);}
  }
  if(g.room==='field'){
-  advanceBoar(g.boar,ROOMS.field,p,dt);
+  const b=g.boar,wasCharging=b.phase==='charge',bx=b.x,by=b.y;
+  advanceBoar(b,ROOMS.field,p,dt);
+  if(wasCharging&&!b.playerHit&&dashHitsPlayer(bx,by,b.x,b.y,p)){
+   b.playerHit=true;damagePlayer(g.stats,3);
+  }
   for(const fx of g.effects){
    if(fx.room!=='field'||fx.boarHit||!slashHitsBoar(fx,g.boar))continue;
    fx.boarHit=true;
-   hitBoar(g.boar,ROOMS.field,fx.aim.x,fx.aim.y);
+   receiveBoarStrike(b,ROOMS.field,p,fx);
   }
  }
  const ease=1-Math.exp(-dt*8);
@@ -334,13 +346,19 @@ function drawPig(ctx,imgs,g){
  const p=g.player,f=currentFrame(p);
  if(g.attack&&p.moving)f.flip=g.attack.facing===1;
  ctx.save();ctx.translate(Math.round(p.x),Math.round(p.y));ctx.scale(f.flip?-1:1,1);
- ctx.drawImage(imgs[FRAME_NAMES[f.index]],-DRAW_WIDTH/2,-DRAW_HEIGHT,DRAW_WIDTH,DRAW_HEIGHT);ctx.restore();
+ const name=FRAME_NAMES[f.index];
+ ctx.drawImage(imgs[name],-DRAW_WIDTH/2,-DRAW_HEIGHT,DRAW_WIDTH,DRAW_HEIGHT);
+ if(g.stats.hurtMs>0){
+  ctx.globalAlpha=.65*Math.min(1,g.stats.hurtMs/180);
+  ctx.drawImage(imgs[name+'-hurt'],-DRAW_WIDTH/2,-DRAW_HEIGHT,DRAW_WIDTH,DRAW_HEIGHT);
+ }
+ ctx.restore();
  if(g.armed)drawSword(ctx,imgs.sword,p,g);
  if(showQuestion(g))ctx.drawImage(imgs.question,p.x-12,p.y-DRAW_HEIGHT-40,24,36);
 }
 function render(ctx,imgs,g){
  ctx.imageSmoothingEnabled=false;ctx.fillStyle='#000';ctx.fillRect(0,0,WIDTH,HEIGHT);
- ctx.save();ctx.translate(Math.round(WIDTH/2-g.camera.x*VIEW_ZOOM),Math.round(HEIGHT/2-g.camera.y*VIEW_ZOOM));ctx.scale(VIEW_ZOOM,VIEW_ZOOM);
+ const origin=cameraOrigin(g);ctx.save();ctx.translate(origin.x,origin.y);ctx.scale(VIEW_ZOOM,VIEW_ZOOM);
  drawRoom(ctx,imgs,ROOMS[g.room]);
  if(g.room==='field')drawBoarWarning(ctx,imgs,g.boar);
  // Top-down objects behind or in front based on their feet position.
@@ -350,7 +368,7 @@ function render(ctx,imgs,g){
   else {drawPig(ctx,imgs,g);drawBoar(ctx,imgs,g.boar);}
  } else {if(g.room==='start')drawChest(ctx,imgs,g);drawPig(ctx,imgs,g);}
  drawOriginalSlashes(ctx,imgs,g);
- ctx.restore();
+ ctx.restore();drawHUD(ctx,imgs,g.stats);
 }
 function boot(){
  const canvas=document.querySelector('#game'),status=document.querySelector('#status'),ctx=canvas.getContext('2d');
@@ -382,18 +400,26 @@ function boot(){
  window.addEventListener('pointerup',e=>{if(e.button===0&&activePointer!==null)end(e);});
  window.addEventListener('pointercancel',e=>{if(activePointer!==null)end(e,true);});
  canvas.addEventListener('lostpointercapture',e=>{if(activePointer!==null&&g.buttonHeld)end(e,true);});
- const names=[...FRAME_NAMES,'room-square','room-rect','wall-h','wall-v','chests','question','sword','slashes','boar','boar-dash','boar-warning','boar-hit'];
+ const names=[...FRAME_NAMES,'room-square','room-rect','wall-h','wall-v','chests','question','sword','slashes','boar','boar-dash','boar-warning','boar-hit','hud-frame','hud-bars'];
  Promise.all(names.map(name=>new Promise((resolve,reject)=>{
   const im=new Image();im.onload=()=>resolve([name,im]);im.onerror=()=>reject(name);
-  im.src='./assets/'+name+(FRAME_NAMES.includes(name)?'.png?v=1':name==='boar-hit'?'.webp?v=11':name.startsWith('boar')?'.webp?v=10':'.webp?v=2');
+  im.src='./assets/'+name+(FRAME_NAMES.includes(name)?'.png?v=1':name.startsWith('hud-')?'.webp?v=13':name==='boar-hit'?'.webp?v=11':name.startsWith('boar')?'.webp?v=10':'.webp?v=2');
  }))).then(entries=>{
   const imgs=Object.fromEntries(entries);let prev=null,lastStatus='';
+  // Cache the red-tinted sprites once; no per-frame canvas allocation.
+  for(const name of FRAME_NAMES){
+   const img=imgs[name],c=document.createElement('canvas');c.width=img.width;c.height=img.height;
+   const t=c.getContext('2d');t.drawImage(img,0,0);t.globalCompositeOperation='source-atop';
+   t.fillStyle='rgba(228,40,32,.48)';t.fillRect(0,0,c.width,c.height);imgs[name+'-hurt']=c;
+  }
   function tick(time){
    const dt=prev===null?0:Math.min((time-prev)/1000,.05);prev=time;
    if(point)updatePointerAim(g,worldTarget());
    advanceGame(g,keys,dt,time);render(ctx,imgs,g);
    const msg=g.chest.phase==='opening'?'보물상자를 여는 중…':g.armed?(g.heldThird?'3타 차징 중 · 마우스를 놓아 발동':'좌클릭 · 검 공격'):g.chest.phase==='loot'&&nearChest(g)?'좌클릭 · 검 장착':showQuestion(g)?'좌클릭 · 상자 열기':'W A S D · 이동';
-   if(msg!==lastStatus){status.textContent=msg;lastStatus=msg;}
+   const values=g.stats;
+   const full=msg+' · 체력 '+values.health.value+'/'+values.health.max+' · 보호막 '+values.shield.value+'/'+values.shield.max+' · 마나 '+values.mana.value+'/'+values.mana.max;
+   if(full!==lastStatus){status.textContent=full;lastStatus=full;}
    requestAnimationFrame(tick);
   }
   requestAnimationFrame(tick);

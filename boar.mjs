@@ -2,10 +2,12 @@
 export const BOAR_SPEED=710, BOAR_STUN_MS=2000, BOAR_PREP_MS=1000;
 // One field-space tile is 96 world pixels (roughly one character width).
 export const BOAR_DASH_MAX=96*6, BOAR_HIT_MS=200, BOAR_KNOCKBACK=12;
+export const BOAR_STREAK_MS=2000, BOAR_STREAK_GAP=850, BOAR_FINISHER_ARMOR_MS=3000;
+const FORCED_DASH_ARMOR_MS=BOAR_PREP_MS+1000*BOAR_DASH_MAX/BOAR_SPEED+80;
 const FOOT_R=25, BODY_RX=55, BODY_RY=28;
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 export function createBoar(){
- return {x:660,y:365,phase:'idle',elapsed:0,face:-1,dx:-1,dy:0,path:null,remaining:0,hitWall:false};
+ return {x:660,y:365,phase:'idle',elapsed:0,face:-1,dx:-1,dy:0,path:null,remaining:0,hitWall:false,armorMs:0,hitChainMs:0,sinceHitMs:Infinity,playerHit:false};
 }
 export function boarBoundaryPath(boar,room,dx,dy){
  const n=Math.hypot(dx,dy)||1;dx/=n;dy/=n;
@@ -34,7 +36,7 @@ export function beginBoarPrep(boar,room,player){
   length:BOAR_DASH_MAX,x:boar.x+boar.dx*BOAR_DASH_MAX,y:boar.y+boar.dy*BOAR_DASH_MAX,wall:false,side:null
  };
  boar.remaining=boar.path.length;
- boar.phase='prep';boar.elapsed=0;boar.hitWall=false;
+ boar.phase='prep';boar.elapsed=0;boar.hitWall=false;boar.playerHit=false;
 }
 function finishDash(boar){
  boar.x=boar.path.x;boar.y=boar.path.y;
@@ -51,7 +53,33 @@ export function hitBoar(boar,room,dx,dy){
  boar.hitTo={x:clamp(boar.x+dx*BOAR_KNOCKBACK,minX,maxX),y:clamp(boar.y+dy*BOAR_KNOCKBACK,minY,maxY)};
  boar.phase='hit';boar.elapsed=0;boar.hitWall=false;boar.remaining=0;boar.path=null;
 }
+function forceBoarCharge(boar,room,player,armorMs){
+ beginBoarPrep(boar,room,player);boar.armorMs=armorMs;boar.hitChainMs=0;boar.sinceHitMs=Infinity;
+}
+// While protected, additional hits cannot reset the charge or its timer.
+export function receiveBoarStrike(boar,room,player,fx){
+ if(boar.armorMs>0)return false;
+ if(fx.stage===3){
+  forceBoarCharge(boar,room,player,BOAR_FINISHER_ARMOR_MS);
+  return true;
+ }
+ if(boar.sinceHitMs>BOAR_STREAK_GAP)boar.hitChainMs=0;
+ boar.sinceHitMs=0;
+ hitBoar(boar,room,fx.aim.x,fx.aim.y);return true;
+}
 export function advanceBoar(boar,room,player,dt){
+ const ms=dt*1000;
+ boar.armorMs=Math.max(0,boar.armorMs-ms);
+ if(boar.sinceHitMs<Infinity){
+  boar.sinceHitMs+=ms;
+  if(boar.sinceHitMs>BOAR_STREAK_GAP){boar.sinceHitMs=Infinity;boar.hitChainMs=0;}
+  else {
+   boar.hitChainMs+=ms;
+   if(boar.hitChainMs>=BOAR_STREAK_MS&&boar.armorMs<=0){
+    forceBoarCharge(boar,room,player,FORCED_DASH_ARMOR_MS);return;
+   }
+  }
+ }
  boar.elapsed+=dt*1000;
  switch(boar.phase){
   case 'hit': {
@@ -66,7 +94,7 @@ export function advanceBoar(boar,room,player,dt){
    break;
   case 'prep':
    if(boar.elapsed>=BOAR_PREP_MS){
-    boar.phase='charge';boar.elapsed=0;
+    boar.phase='charge';boar.elapsed=0;boar.hitChainMs=0;boar.sinceHitMs=Infinity;
     if(boar.remaining<=.0001)finishDash(boar);
    }
    break;
