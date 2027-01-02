@@ -1,4 +1,6 @@
-import {nudgeEnemy} from './combat.mjs?v=28';
+import {nudgeEnemy} from './combat.mjs?v=29';
+import {playerBodyContact} from './player-hitbox.mjs?v=29';
+import {orientedRectHitsPlayer} from './player-hit-shapes.mjs?v=29';
 
 export const BOMB_MOUSE_HP=8,BOMB_DAMAGE=3,BOMB_FUSE_MS=2000,BOMB_FLIGHT_MS=650,BOMB_RADIUS=94,BOMB_RADIUS_Y=51;
 export const BOMB_MOUSE_SPEED=146,BOMB_MOUSE_SIGHT=660,BOMB_MOUSE_NEAR=180,BOMB_MOUSE_FAR=435;
@@ -111,19 +113,9 @@ export function receiveRangedStrike(b,r,fx,damage){
  }
  return dealt;
 }
-function playerContact(x0,y0,x1,y1,p){
- const ax=(x0-p.x)/36,ay=(y0-(p.y-58))/47,bx=(x1-x0)/36,by=(y1-y0)/47;
- const c=ax*ax+ay*ay-1;if(c<=0)return 0;
- const a=bx*bx+by*by,b=2*(ax*bx+ay*by),disc=b*b-4*a*c;
- if(!a||disc<0)return Infinity;
- const t=(-b-Math.sqrt(disc))/(2*a);return t>=0&&t<=1?t:Infinity;
-}
 function bombHits(h,p){return ((p.x-h.targetX)/BOMB_RADIUS)**2+((p.y-h.targetY)/BOMB_RADIUS_Y)**2<=1;}
 function beamHits(h,p){
- if(h.length<=0)return false;
- // The ray/front is rendered in the same world-space coordinates; use the center of the player sprite.
- const px=p.x-h.x,py=p.y-58-h.y,u=px*h.dx+py*h.dy,v=-px*h.dy+py*h.dx;
- return u>=0&&u<=h.length&&Math.abs(v)<=MAGE_BEAM_HALF_WIDTH;
+ return orientedRectHitsPlayer(p,h.x,h.y,h.dx,h.dy,h.length,MAGE_BEAM_HALF_WIDTH);
 }
 export function advanceRangedHazards(hazards,room,p,dt,onDamage=()=>{},onEffect=()=>{}){
  const live=[],ms=Math.max(0,dt*1000);
@@ -142,7 +134,7 @@ export function advanceRangedHazards(hazards,room,p,dt,onDamage=()=>{},onEffect=
   }else if(h.kind==='mage-orb'){
    if(!here){if(h.elapsed<h.duration){h.x+=h.dx*h.speed*dt;h.y+=h.dy*h.speed*dt;live.push(h);}continue;}
    const step=Math.min(dt,Math.max(0,(h.duration-old)/1000)),dist=h.speed*step;
-   const dx=h.dx*dist,dy=h.dy*dist,contact=playerContact(h.x,h.y,h.x+dx,h.y+dy,p),wall=dist>0?wallDistance(room,h.x,h.y,h.dx,h.dy)/dist:Infinity;
+   const dx=h.dx*dist,dy=h.dy*dist,contact=playerBodyContact(p,h.x,h.y,h.x+dx,h.y+dy,8),wall=dist>0?wallDistance(room,h.x,h.y,h.dx,h.dy)/dist:Infinity;
    const t=clamp(Math.min(contact,wall,1),0,1);h.x+=dx*t;h.y+=dy*t;
    if(contact<=1&&contact<=wall){onDamage(h.damage);onEffect('mage-orb-burst',h.x,h.y,{duration:180});}
    else if(wall<=1||h.elapsed>=h.duration){onEffect('mage-orb-burst',h.x,h.y,{duration:180});}

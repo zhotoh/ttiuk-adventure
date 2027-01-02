@@ -1,6 +1,7 @@
+import {sectorHitsPlayer} from './player-hit-shapes.mjs?v=29';
 import {nudgeEnemy} from './combat.mjs?v=26';
 // Goblin art: two idle, three run, five club swing, five hit, five death frames.
-export const GOBLIN_HP=12,GOBLIN_DAMAGE=2,GOBLIN_SPEED=196*.9,GOBLIN_SIGHT=540,GOBLIN_CONTACT=60;
+export const GOBLIN_HP=12,GOBLIN_DAMAGE=2,GOBLIN_SPEED=196*.9,GOBLIN_SIGHT=540,GOBLIN_CONTACT=60,GOBLIN_SIZE=.9;
 export const GOBLIN_ATTACK_FRAME_MS=120,GOBLIN_SWING_MS=240,GOBLIN_RECOVERY_MS=500;
 export const GOBLIN_CORPSE_HOLD_MS=1000,GOBLIN_FADE_MS=500;
 export function goblinDeathOpacity(g){return g.phase==='dead'?Math.max(0,Math.min(1,1-(g.elapsed-GOBLIN_CORPSE_HOLD_MS)/GOBLIN_FADE_MS)):1;}
@@ -14,12 +15,11 @@ function aimAt(g,p){
  if(n>1){g.aim={x:dx/n,y:dy/n};if(Math.abs(dx)>1)g.face=dx>0?1:-1;}
 }
 function clampPoint(x,y,room){
- return {x:clamp(x,room.wall.left+26,room.w-room.wall.right-26),y:clamp(y,room.wall.top+18,room.h-room.wall.bottom-18)};
+ return {x:clamp(x,room.wall.left+26*GOBLIN_SIZE,room.w-room.wall.right-26*GOBLIN_SIZE),y:clamp(y,room.wall.top+18*GOBLIN_SIZE,room.h-room.wall.bottom-18*GOBLIN_SIZE)};
 }
 function startAttack(g,p){aimAt(g,p);g.phase='attack';g.elapsed=0;g.swung=false;g.hitResolved=false;}
 function strikeInRange(g,p){
- const dx=p.x-g.x,dy=p.y-g.y,n=Math.hypot(dx,dy);
- return gap(g,p)<=78&&(n<5||(dx*g.aim.x+dy*g.aim.y)/n>=.35);
+ return sectorHitsPlayer(p,g.x,g.y-63*GOBLIN_SIZE,g.aim.x,g.aim.y,78,.35);
 }
 export function advanceGoblin(g,room,p,dt,onDamage=()=>{},onSwing=()=>{}){
  if(g.phase==='dead'){g.elapsed=Math.min(g.elapsed+dt*1000,GOBLIN_CORPSE_HOLD_MS+GOBLIN_FADE_MS);return;}
@@ -40,7 +40,7 @@ export function advanceGoblin(g,room,p,dt,onDamage=()=>{},onSwing=()=>{}){
  }else if(g.phase==='attack'){
   // The 3rd of 6 swing-effect frames coincides with body frame 9.
   if(!g.swung&&g.elapsed>=280){
-   g.swung=true;onSwing(g.x+g.aim.x*48,g.y-63+g.aim.y*48,{...g.aim});
+   g.swung=true;onSwing(g.x+g.aim.x*48,g.y-63*GOBLIN_SIZE+g.aim.y*48,{...g.aim});
   }
   if(!g.hitResolved&&g.elapsed>=3*GOBLIN_ATTACK_FRAME_MS){
    g.hitResolved=true;if(strikeInRange(g,p))onDamage(GOBLIN_DAMAGE);
@@ -58,7 +58,7 @@ export function receiveGoblinStrike(g,room,fx,damage){
  if(g.phase==='dead'||g.phase==='dying'||g.hp<=0)return 0;
  const dealt=Math.min(g.hp,Math.max(0,damage));if(!dealt)return 0;
  g.hp-=dealt;g.flashMs=250;
- if(fx.stage!==3||g.hp<=0)nudgeEnemy(g,room,fx.aim,26,18);
+ if(fx.stage!==3||g.hp<=0)nudgeEnemy(g,room,fx.aim,26*GOBLIN_SIZE,18*GOBLIN_SIZE);
  if(g.hp<=0){g.phase='dying';g.elapsed=0;return dealt;}
  if(fx.stage===3){
   g.hitFrom={x:g.x,y:g.y};g.hitTo=clampPoint(g.x+fx.aim.x*12,g.y+fx.aim.y*12,room);
@@ -82,13 +82,13 @@ const HANDS=[
 ];
 export function goblinClubPose(g){
  const i=goblinFrame(g);
- if(i>=15)return {x:34,y:-7,angle:Math.PI/2};
+ if(i>=15)return {x:34*GOBLIN_SIZE,y:-7*GOBLIN_SIZE,angle:Math.PI/2};
  const h=HANDS[i];let angle=h[2];
  if(g.phase==='attack'&&i===7){
   const t=clamp((g.elapsed-2*GOBLIN_ATTACK_FRAME_MS)/GOBLIN_ATTACK_FRAME_MS,0,1);
   angle=.19-1.91*t*t;
  }else if(g.phase==='attack'&&i===8)angle=-1.72;
- return {x:h[0],y:h[1],angle};
+ return {x:h[0]*GOBLIN_SIZE,y:h[1]*GOBLIN_SIZE,angle};
 }
 function cell(ctx,img,i,cols,size,x,y,w,h){
  ctx.drawImage(img,(i%cols)*size,Math.floor(i/cols)*size,size,size,x,y,w,h);
@@ -96,7 +96,7 @@ function cell(ctx,img,i,cols,size,x,y,w,h){
 export function drawGoblin(ctx,imgs,g){
  const opacity=goblinDeathOpacity(g);if(opacity<=0)return;
  const i=goblinFrame(g);
- ctx.save();ctx.globalAlpha=opacity;ctx.translate(Math.round(g.x),Math.round(g.y));ctx.scale(-g.face,1);
+ ctx.save();ctx.globalAlpha=opacity;ctx.translate(Math.round(g.x),Math.round(g.y));ctx.scale(-g.face*GOBLIN_SIZE,GOBLIN_SIZE);
  cell(ctx,imgs.goblin,i,5,160,-72,-135,144,144);
  if(g.flashMs>0&&g.phase!=='hit'&&g.phase!=='dying'&&g.phase!=='dead'){
   ctx.globalAlpha=.58*Math.min(1,g.flashMs/180);cell(ctx,imgs['goblin-hurt'],i,5,160,-72,-135,144,144);ctx.globalAlpha=1;

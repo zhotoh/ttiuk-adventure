@@ -4,7 +4,7 @@ import {nudgeEnemy} from './combat.mjs?v=28';
 // the artist's sheet are one-based; frame helpers below return zero-based.
 export const HEALER_HP=8, HEALER_HEAL=2, HEALER_RANGE=300, HEALER_SIGHT=580,
  HEALER_SPEED=135, HEALER_CAST_FRAME_MS=160, HEALER_COOLDOWN_MS=3000;
-export const SPIDER_HP=9, SPIDER_SPEED=162, SPIDER_SIGHT=560, SPIDER_TOUCH=53,
+export const SPIDER_HP=9, SPIDER_SPEED=162, SPIDER_SIGHT=560, SPIDER_TOUCH=53*.7,
  SPIDER_WEB_FRAME_MS=125, SPIDER_WEB_INTERVAL_MS=4000, SPIDER_WEB_LIFETIME_MS=9000,
  SPIDER_WEB_FADE_MS=440, SPIDER_WEB_RX=70, SPIDER_WEB_RY=45, SPIDER_WEB_SLOW=.5,
  SPIDER_BITE_FRAME_MS=135, SPIDER_BITE_COOLDOWN_MS=1200, SPIDER_POISON_TICKS=3;
@@ -23,8 +23,8 @@ export function createSpider(x=660,y=350){
  return {...base('spider',x,y,SPIDER_HP),webReadyMs:1300,biteReadyMs:0,
   webTarget:null,webPlaced:false,biteResolved:false};
 }
-export function supportScale(b){return b.kind==='spider'?.82:1;}
-const radii=b=>b.kind==='spider'?{x:26,y:19}:{x:28,y:20};
+export function supportScale(b){return b.kind==='spider'?.82*.7:1;}
+const radii=b=>b.kind==='spider'?{x:26*.7,y:19*.7}:{x:28,y:20};
 const enter=(b,phase)=>{if(b.phase!==phase){b.phase=phase;b.elapsed=0;}};
 function face(b,p){
  const dx=p.x-b.x,dy=p.y-b.y,n=Math.hypot(dx,dy);
@@ -53,7 +53,27 @@ function beginHeal(b,target,onEffect){
  face(b,target);enter(b,'heal');b.castResolved=false;b.readyMs=HEALER_COOLDOWN_MS;
  onEffect('healer-charge',b.x,b.y-65,{duration:HEALER_CAST_FRAME_MS*3});
 }
-function advanceHealer(b,room,dt,onEffect,allies){
+function retreat(b,room,p,step){
+ if(step<=0)return false;
+ const r=radii(b),ox=b.x,oy=b.y;
+ const dx=b.x-p.x,dy=b.y-p.y;
+ const theta=Math.hypot(dx,dy)>.01?Math.atan2(dy,dx):(b.face===1?0:Math.PI);
+ let best=null;
+ // A blocked direct retreat becomes a slide along the wall. Choose the
+ // direction that maximizes distance from the player without crossing walls.
+ for(const offset of [0,Math.PI/4,-Math.PI/4,Math.PI/2,-Math.PI/2,3*Math.PI/4,-3*Math.PI/4]){
+  const a=theta+offset;
+  const x=clamp(ox+Math.cos(a)*step,room.wall.left+r.x,room.w-room.wall.right-r.x);
+  const y=clamp(oy+Math.sin(a)*step,room.wall.top+r.y,room.h-room.wall.bottom-r.y);
+  const moved=Math.hypot(x-ox,y-oy),d=Math.hypot(x-p.x,y-p.y);
+  if(moved>.01&&d>Math.hypot(dx,dy)+.001&&(!best||d>best.d))best={x,y,d,moved};
+ }
+ if(!best)return false;
+ b.aim={x:(best.x-ox)/best.moved,y:(best.y-oy)/best.moved};
+ if(Math.abs(best.x-ox)>.01)b.face=best.x>ox?1:-1;
+ b.x=best.x;b.y=best.y;return true;
+}
+function advanceHealer(b,room,p,dt,onEffect,allies){
  if(b.phase==='heal'){
   if(!b.castResolved&&b.elapsed>=HEALER_CAST_FRAME_MS*3){
    b.castResolved=true;
@@ -71,16 +91,9 @@ function advanceHealer(b,room,dt,onEffect,allies){
  }
  const near=woundTargets(b,allies,HEALER_RANGE);
  if(b.readyMs<=0&&near.length){beginHeal(b,near[0],onEffect);return;}
- // The healer has no damaging contact action. If wounded allies are just
- // outside his cast range, walk towards them, otherwise stay at a safe stand.
- if(!near.length){
-  const target=woundTargets(b,allies,HEALER_SIGHT)[0];
-  if(target){
-   const d=gap(b,target),step=Math.min(HEALER_SPEED*dt,Math.max(0,d-HEALER_RANGE+4));
-   enter(b,move(b,room,target,step)?'run':'idle');return;
-  }
- }
- enter(b,'idle');
+ // The healer avoids the player at all other times; it never approaches
+ // enemies to deal damage and never stands still merely for cooldown.
+ enter(b,retreat(b,room,p,HEALER_SPEED*dt)?'run':'idle');
 }
 function beginWeb(b,onEffect){
  enter(b,'web');b.webTarget={x:b.x,y:b.y};b.webPlaced=false;
@@ -106,7 +119,7 @@ function advanceSpider(b,room,p,dt,onEffect,onHazard,onPoison){
   if(!b.biteResolved&&b.elapsed>=SPIDER_BITE_FRAME_MS*2){
    b.biteResolved=true;
    const aim={...b.aim};
-   onEffect('spider-bite',b.x+aim.x*27,b.y-22+aim.y*27,{aim,duration:340});
+   onEffect('spider-bite',b.x+aim.x*27*.7,b.y-22*.7+aim.y*27*.7,{aim,duration:340});
    if(canBite(b,p))onPoison(SPIDER_POISON_TICKS);
   }
   if(b.elapsed>=SPIDER_BITE_FRAME_MS*4)enter(b,'idle');
@@ -140,7 +153,7 @@ export function advanceSupport(b,room,p,dt,onDamage=()=>{},onEffect=()=>{},onHaz
   if(b.elapsed>=SUPPORT_STAGGER_MS)enter(b,'idle');
   return;
  }
- if(b.kind==='healer')advanceHealer(b,room,safeDt,onEffect,allies);
+ if(b.kind==='healer')advanceHealer(b,room,p,safeDt,onEffect,allies);
  else if(b.kind==='spider')advanceSpider(b,room,p,safeDt,onEffect,onHazard,onPoison);
 }
 export function receiveSupportStrike(b,room,fx,damage){
@@ -219,7 +232,7 @@ export function drawSupportEffects(ctx,imgs,effects,room){
    cell(ctx,imgs.webfx,frameOf(fx,6),4,x-SPIDER_WEB_RX,y-SPIDER_WEB_RY,2*SPIDER_WEB_RX,2*SPIDER_WEB_RY);
   }else if(fx.kind==='spider-bite'){
    ctx.save();ctx.translate(x,y);ctx.rotate(Math.atan2(fx.aim.y,fx.aim.x)-Math.PI);
-   cell(ctx,imgs.webfx,11+frameOf(fx,5),4,-47,-47,94,94);ctx.restore();
+   cell(ctx,imgs.webfx,11+frameOf(fx,5),4,-47*.7,-47*.7,94*.7,94*.7);ctx.restore();
   }
  }
 }

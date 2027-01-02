@@ -1,6 +1,7 @@
-// Crow: fixed telegraph, fast dive and immediately back into the sky.
+// Crow: fast dive with a grounded recovery every third completed attack.
 // Ghost: passive wanderer, phase out, relocate, phase back in.
 import {nudgeEnemy} from './combat.mjs?v=28';
+import {SPARROW_GROUND_MS} from './new-animals.mjs?v=29';
 
 export const CROW_HP=7,CROW_DAMAGE=2,CROW_AIR_MS=2600,CROW_WARNING_MS=700,CROW_DIVE_MS=160,CROW_RISE_MS=180;
 export const CROW_RX=60,CROW_RY=42,CROW_ALT=200,CROW_HIT_ALT=36,CROW_DYING_MS=500;
@@ -12,7 +13,7 @@ const crowAirMs=random=>CROW_AIR_MS-480+random()*960;
 const ghostVisibleMs=random=>GHOST_VISIBLE_MS-400+random()*800;
 const base=(kind,x,y,hp)=>({kind,x,y,hp,maxHp:hp,face:-1,phase:'idle',elapsed:0,flashMs:0,target:null});
 export function createCrow(x=640,y=350,random=Math.random){
- return {...base('crow',x,y,CROW_HP),phase:'hidden',airMs:crowAirMs(random),hitAltitude:0,riseFromAlt:0,deathAltitude:0};
+ return {...base('crow',x,y,CROW_HP),phase:'hidden',airMs:crowAirMs(random),hitAltitude:0,riseFromAlt:0,deathAltitude:0,diveCount:0,groundMs:0,hitFromGround:false};
 }
 export function createGhost(x=640,y=350,random=Math.random){
  return {...base('ghost',x,y,GHOST_HP),phase:'wander',visibleMs:ghostVisibleMs(random)};
@@ -56,25 +57,27 @@ export function ghostOpacity(b){
 }
 export function airGhostHittable(b){
  if(b.hp<=0)return false;
- if(b.kind==='crow')return ['dive','rise','hit'].includes(b.phase)&&crowAltitude(b)<=CROW_HIT_ALT;
+ if(b.kind==='crow')return ['dive','rise','ground','hit'].includes(b.phase)&&crowAltitude(b)<=CROW_HIT_ALT;
  return b.kind==='ghost'&&ghostOpacity(b)>.24;
 }
-// Crow never lands while alive; ghosts are solid only while materially present.
-export function airGhostSolid(b){return b.kind==='ghost'&&airGhostHittable(b);}
+// The grounded third swoop is vulnerable and solid, including hit reactions.
+// Flying crows still pass over other bodies. Ghosts are solid only when visible.
+export function airGhostSolid(b){return airGhostHittable(b)&&(b.kind==='ghost'||(b.kind==='crow'&&(b.phase==='ground'||(b.phase==='hit'&&b.hitFromGround))));}
 function selectCrowTarget(b,room,p,view,random){
  const q=random()<.5?bounded(b,room,p.x,p.y):randomFloor(b,room,view,random,CROW_RX,CROW_RY);
  b.x=q.x;b.y=q.y;b.target=q;b.face=random()<.5?-1:1;
  enter(b,'warning');
 }
 function beginRise(b,onEffect,alt=0){
- b.riseFromAlt=alt;enter(b,'rise');
+ b.riseFromAlt=alt;b.hitFromGround=false;enter(b,'rise');
  onEffect('crow-rise',b.x,b.y,{duration:CROW_RISE_MS,face:b.face,fromAlt:alt});
 }
 function advanceCrow(b,room,p,ms,onDamage,onEffect,view,random){
  // Consume only the time left in each phase; high-delta frames still resolve the attack exactly once.
  for(let i=0;i<10&&ms>0;i++){
-  const duration=b.phase==='hidden'?b.airMs:b.phase==='warning'?CROW_WARNING_MS:b.phase==='dive'?CROW_DIVE_MS:b.phase==='rise'?CROW_RISE_MS:b.phase==='hit'?HIT_MS:b.phase==='dying'?CROW_DYING_MS:DEAD_HOLD_MS+DEAD_FADE_MS;
+  const duration=b.phase==='hidden'?b.airMs:b.phase==='warning'?CROW_WARNING_MS:b.phase==='dive'?CROW_DIVE_MS:b.phase==='rise'?CROW_RISE_MS:b.phase==='ground'?Math.max(0,SPARROW_GROUND_MS-b.groundMs+b.elapsed):b.phase==='hit'?HIT_MS:b.phase==='dying'?CROW_DYING_MS:DEAD_HOLD_MS+DEAD_FADE_MS;
   const step=Math.min(ms,Math.max(0,duration-b.elapsed));
+  if(b.phase==='ground'||(b.phase==='hit'&&b.hitFromGround))b.groundMs+=step;
   b.elapsed+=step;ms-=step;
   if(b.elapsed+1e-7<duration||b.phase==='dead')break;
   if(b.phase==='hidden')selectCrowTarget(b,room,p,view,random);
@@ -82,10 +85,16 @@ function advanceCrow(b,room,p,ms,onDamage,onEffect,view,random){
    enter(b,'dive');onEffect('crow-dive',b.x,b.y,{duration:CROW_DIVE_MS,face:b.face});
   }else if(b.phase==='dive'){
    if(ellipse(p,b.x,b.y,CROW_RX,CROW_RY))onDamage(CROW_DAMAGE);
-   beginRise(b,onEffect);
-  }else if(b.phase==='rise'){
+   b.diveCount++;
+   if(b.diveCount%3===0){b.groundMs=0;enter(b,'ground');}
+   else beginRise(b,onEffect);
+  }else if(b.phase==='ground')beginRise(b,onEffect);
+  else if(b.phase==='rise'){
    b.target=null;b.airMs=crowAirMs(random);enter(b,'hidden');
-  }else if(b.phase==='hit')beginRise(b,onEffect,b.hitAltitude);
+  }else if(b.phase==='hit'){
+   if(b.hitFromGround&&b.groundMs<SPARROW_GROUND_MS){b.hitFromGround=false;enter(b,'ground');}
+   else beginRise(b,onEffect,b.hitAltitude);
+  }
   else if(b.phase==='dying')enter(b,'dead');
   else break;
  }
@@ -128,12 +137,16 @@ export function receiveAirGhostStrike(b,room,fx,damage){
  const dealt=Math.min(b.hp,Math.max(0,damage));if(!dealt)return 0;
  const alt=b.kind==='crow'?crowAltitude(b):0;
  b.hp-=dealt;b.flashMs=250;
- if(b.kind==='ghost'){
+ if(b.kind==='ghost'||(b.kind==='crow'&&airGhostSolid(b))){
   const r=bodyRadius(b);nudgeEnemy(b,room,fx.aim,r.x,r.y,fx.stage===3?12:6);
  }
  // A living flying crow does not deviate from its warning location on ordinary hits.
  if(b.hp<=0){b.target=null;b.deathAltitude=alt;enter(b,'dying');return dealt;}
- if(fx.stage===3){b.target=null;b.hitAltitude=Math.max(16,alt);enter(b,'hit');}
+ if(fx.stage===3){
+  b.target=null;
+  b.hitFromGround=b.kind==='crow'&&(b.phase==='ground'||(b.phase==='hit'&&b.hitFromGround));
+  b.hitAltitude=b.hitFromGround?0:Math.max(16,alt);enter(b,'hit');
+ }
  return dealt;
 }
 export function airGhostFrame(b){
@@ -142,6 +155,7 @@ export function airGhostFrame(b){
   if(b.phase==='dying')return 15+pframe(b.elapsed,CROW_DYING_MS,5);
   if(b.phase==='dive')return 5+pframe(b.elapsed,CROW_DIVE_MS,3);
   if(b.phase==='rise')return 8+pframe(b.elapsed,CROW_RISE_MS,2);
+  if(b.phase==='ground')return 7;
   if(b.phase==='hit')return 10+pframe(b.elapsed,HIT_MS,5);
   return Math.floor(b.elapsed/95)%5;
  }

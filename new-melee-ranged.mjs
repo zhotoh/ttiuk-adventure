@@ -1,7 +1,9 @@
+import {sectorHitsPlayer} from './player-hit-shapes.mjs?v=29';
 import {nudgeEnemy} from './combat.mjs?v=26';
+import {playerBodyContact} from './player-hitbox.mjs?v=29';
 
 // All twenty body frames already include the weapons. Feet anchor at y=150 in each 160x160 cell.
-export const CHICKEN_HP=12, CHICKEN_DAMAGE=3, CHICKEN_SPEED=164, CHICKEN_SIGHT=550;
+export const CHICKEN_HP=12, CHICKEN_DAMAGE=3, CHICKEN_SPEED=164, CHICKEN_SIGHT=550, CHICKEN_SIZE=.9;
 export const CHICKEN_CONTACT=72, CHICKEN_STRIKE_RANGE=92, CHICKEN_ATTACK_FRAME_MS=150;
 export const CHICKEN_RECOVERY_MS=600, CHICKEN_SWING_MS=320;
 export const MOUSE_HP=7, MOUSE_DAMAGE=3, MOUSE_SPEED=155, MOUSE_SIGHT=620;
@@ -9,7 +11,7 @@ export const MOUSE_NEAR=205, MOUSE_FAR=410, MOUSE_ATTACK_FRAME_MS=130, MOUSE_REC
 export const MOUSE_SIZE=.72, STONE_SPEED=295, STONE_LIFETIME_MS=2800, STONE_IMPACT_MS=300;
 export const NEW_ENEMY_STAGGER_MS=400, NEW_ENEMY_DYING_MS=500, NEW_ENEMY_CORPSE_MS=1000, NEW_ENEMY_FADE_MS=500;
 const clamp=(n,a,b)=>Math.min(b,Math.max(a,n));
-const size=b=>b.kind==='mouse'?MOUSE_SIZE:1;
+const size=b=>b.kind==='mouse'?MOUSE_SIZE:CHICKEN_SIZE;
 const isMouse=b=>b.kind==='mouse';
 function make(kind,x,y,hp){
  return {kind,x,y,hp,maxHp:hp,phase:'idle',elapsed:0,face:-1,aim:{x:-1,y:0},flashMs:0,readyMs:kind==='mouse'?500:0,fired:false,swung:false,hitResolved:false};
@@ -34,8 +36,7 @@ function move(b,room,p,step,away=false){
 }
 function animateMove(b,moved){const next=moved?'run':'idle';if(b.phase!==next){b.phase=next;b.elapsed=0;}}
 function chickenHits(b,p){
- const dx=p.x-b.x,dy=p.y-b.y,d=Math.hypot(dx,dy);
- return weightedGap(b,p)<=CHICKEN_STRIKE_RANGE&&(d<5||(dx*b.aim.x+dy*b.aim.y)/d>=.3);
+ return sectorHitsPlayer(p,b.x,b.y-60*CHICKEN_SIZE,b.aim.x,b.aim.y,CHICKEN_STRIKE_RANGE,.3);
 }
 export function createStone(b,p,room){
  const x=b.x+b.face*30*MOUSE_SIZE,y=b.y-62*MOUSE_SIZE,dx=p.x-x,dy=p.y-58-y,n=Math.hypot(dx,dy)||1;
@@ -63,7 +64,7 @@ export function advanceNewEnemy(b,room,p,dt,onDamage=()=>{},onEffect=()=>{},onSh
    // The midpoint of slash art appears on the same frame as the low embedded sickle.
    const cast=3*frameMS,lead=CHICKEN_SWING_MS*.45;
    if(!b.swung&&b.elapsed>=cast-lead){
-    b.swung=true;onEffect('chicken-swing',b.x+b.aim.x*52,b.y-60+b.aim.y*52,{aim:{...b.aim},duration:CHICKEN_SWING_MS});
+    b.swung=true;onEffect('chicken-swing',b.x+b.aim.x*52,b.y-60*CHICKEN_SIZE+b.aim.y*52,{aim:{...b.aim},duration:CHICKEN_SWING_MS});
    }
    if(!b.hitResolved&&b.elapsed>=cast){b.hitResolved=true;if(chickenHits(b,p)){onDamage(CHICKEN_DAMAGE);}}
   }
@@ -137,14 +138,6 @@ export function drawNewEnemyEffects(ctx,imgs,effects,room){
   }
  }
 }
-// Return earliest normalized segment entry into player ellipse; avoids tunneling on large frames.
-function playerContact(x0,y0,x1,y1,p){
- const ax=(x0-p.x)/36,ay=(y0-(p.y-58))/46,bx=(x1-x0)/36,by=(y1-y0)/46;
- const c=ax*ax+ay*ay-1;if(c<=0)return 0;
- const a=bx*bx+by*by,b=2*(ax*bx+ay*by),disc=b*b-4*a*c;
- if(!a||disc<0)return Infinity;
- const t=(-b-Math.sqrt(disc))/(2*a);return t>=0&&t<=1?t:Infinity;
-}
 function wallContact(x,y,dx,dy,r){
  const loX=r.wall.left,hiX=r.w-r.wall.right,loY=r.wall.top,hiY=r.h-r.wall.bottom;
  if(x<loX||x>hiX||y<loY||y>hiY)return 0;
@@ -158,7 +151,7 @@ export function advanceStoneShots(shots,rooms,room,p,dt,onDamage=()=>{},onEffect
   if(s.room!==room)continue;
   const r=rooms[s.room];if(!r)continue;
   const remaining=Math.max(0,s.lifetime-s.elapsed),step=Math.min(dt,remaining/1000),dx=s.dx*s.speed*step,dy=s.dy*s.speed*step;
-  const hit=playerContact(s.x,s.y,s.x+dx,s.y+dy,p),wall=wallContact(s.x,s.y,dx,dy,r);
+  const hit=playerBodyContact(p,s.x,s.y,s.x+dx,s.y+dy,14),wall=wallContact(s.x,s.y,dx,dy,r);
   const t=Math.min(hit,wall,1);s.x+=dx*t;s.y+=dy*t;s.elapsed+=dt*1000;
   if(hit!==Infinity&&hit<=wall){onDamage(s.damage);onEffect('stone-impact',s.x,s.y,{duration:STONE_IMPACT_MS});}
   else if(wall!==Infinity||s.elapsed>=s.lifetime){onEffect('stone-impact',s.x,s.y,{duration:STONE_IMPACT_MS});}

@@ -1,4 +1,5 @@
-import {nudgeEnemy} from './combat.mjs?v=28';
+import {nudgeEnemy} from './combat.mjs?v=29';
+import {orientedRectHitsPlayer,sectorHitsPlayer} from './player-hit-shapes.mjs?v=29';
 
 // Frames in each atlas retain embedded weapons; only supplied effect sprites are separate.
 export const MELEE_STAGGER_MS=400, MELEE_CORPSE_MS=1000, MELEE_FADE_MS=500;
@@ -47,10 +48,11 @@ function startAttack(b,p,onEffect){
  }
 }
 function strikeInRange(b,p,narrow=false){
- const a=b.attack,s=spec(b),dx=p.x-a.origin.x,dy=p.y-a.origin.y;
- const n=Math.hypot(dx,dy),along=dx*a.aim.x+dy*a.aim.y,side=Math.abs(-dx*a.aim.y+dy*a.aim.x);
- if(narrow)return along>=0&&along<=s.range&&side<=29;
- return n<=s.range&&(n<7||along/n>=.24);
+ const a=b.attack,s=spec(b),x=a.origin.x,y=a.origin.y-(narrow?58:60);
+ // Actual swing/thrust centerline is rendered at this height, not on the feet.
+ // Preserve locked aim and blade range, but test against the visible body.
+ return narrow?orientedRectHitsPlayer(p,x,y,a.aim.x,a.aim.y,s.range,29)
+  :sectorHitsPlayer(p,x,y,a.aim.x,a.aim.y,s.range,.24);
 }
 function advanceAttack(b,p,onDamage,onEffect){
  const a=b.attack,s=spec(b),ms=s.attackMS;

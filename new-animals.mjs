@@ -1,9 +1,9 @@
 import {nudgeEnemy} from './combat.mjs?v=28';
 
 export const SPARROW_HP=6, SPARROW_DAMAGE=2, SPARROW_AIR_MS=3000;
-export const SPARROW_WARNING_MS=800, SPARROW_DIVE_MS=200, SPARROW_GROUND_MS=1500, SPARROW_RISE_MS=300;
-export const COW_HP=16,COW_DAMAGE=3,COW_READY_MS=1000,COW_SPEED=220,COW_SIGHT=575,COW_CONTACT=78;
-export const COW_WARN_MS=850,COW_SLAM_MS=350,COW_RECOVERY_MS=650,COW_ATTACK_SCALE=2.2;
+export const SPARROW_WARNING_MS=800, SPARROW_DIVE_MS=200, SPARROW_GROUND_MS=3500, SPARROW_RISE_MS=300;
+export const COW_HP=16,COW_DAMAGE=3,COW_READY_MS=1000,COW_SPEED=308,COW_SIGHT=575,COW_CONTACT=78;
+export const COW_WARN_MS=850,COW_SLAM_MS=350,COW_RECOVERY_MS=650,COW_ATTACK_SCALE=3.96;
 export const ANIMAL_STAGGER_MS=400,CORPSE_HOLD_MS=1000,CORPSE_FADE_MS=500;
 const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
 const chooseAirTime=(random=Math.random)=>SPARROW_AIR_MS-400+random()*800;
@@ -14,9 +14,9 @@ export function createSparrow(x=660,y=350,random=Math.random){
 export function createCow(x=660,y=350){
  return {...base('cow',x,y,COW_HP),aim:{x:-1,y:0},target:null,engaged:false};
 }
-export const bodyScale=b=>b.kind==='sparrow'?.68:1.12;
+export const bodyScale=b=>b.kind==='sparrow'?.68:1.12*1.3;
 export const animalHittable=b=>b.hp>0&&(b.kind==='cow'||b.phase==='ground'||b.phase==='hit');
-const radius=b=>b.kind==='sparrow'?{x:20,y:15}:{x:32,y:22};
+const radius=b=>b.kind==='sparrow'?{x:20,y:15}:{x:32*1.3,y:22*1.3};
 function bounded(b,room,x,y,margin=0){
  const r=radius(b);
  return {x:clamp(x,room.wall.left+r.x+margin,room.w-room.wall.right-r.x-margin),
@@ -138,6 +138,29 @@ export function animalFrame(b){
  return Math.floor(b.elapsed/220)%2;
 }
 const cell=(ctx,img,i,cols,x,y,w,h)=>ctx.drawImage(img,(i%cols)*160,Math.floor(i/cols)*160,160,160,x,y,w,h);
+// The supplied warning rings drift left within the atlas, and the impact dust
+// is drawn above the bottom margin. Use measured art bounds, not cell bounds,
+// to align both to the same floor point as the actual collision ellipse.
+const COW_WARN_X=[[38,145],[31,141],[24,136],[19,131],[12,126]];
+const COW_WARN_RING_Y=[[98,131],[98,131],[98,132],[96,133],[95,133]];
+const COW_IMPACT_BOUNDS=[[71,110],[38,130],[17,134],[19,123],[26,97]];
+function drawCowWarning(ctx,img,i,x,y){
+ const [left,right]=COW_WARN_X[i], [top,bottom]=COW_WARN_RING_Y[i];
+ const rx=78*COW_ATTACK_SCALE,ry=53*COW_ATTACK_SCALE;
+ ctx.drawImage(img,i*160+left,top,right-left,bottom-top,x-rx,y-ry,2*rx,2*ry);
+ // Keep the exclamation mark above the floor ring without stretching it to
+ // the ring's large vertical radius. The visible red rim stays centered.
+ const w=right-left,h=top-60,s=Math.min(2.1,2*rx/w);
+ ctx.drawImage(img,i*160+left,60,w,h,x-w*s/2,y-h*s-h*.22,w*s,h*s);
+}
+function drawCowImpact(ctx,img,i,x,y){
+ const [left,right]=COW_IMPACT_BOUNDS[i],cx=(left+right)/2;
+ const sx=156*COW_ATTACK_SCALE/117,sy=COW_ATTACK_SCALE*.75;
+ // Ground contact of the particles is the lower visible edge, not the
+ // transparent atlas cell's baseline. Keep it below the warning center.
+ const foot=113,ground=y+53*COW_ATTACK_SCALE*.22;
+ ctx.drawImage(img,i*160,160,160,160,x-cx*sx,ground-foot*sy,160*sx,160*sy);
+}
 export function drawAnimal(ctx,imgs,b){
  if(b.kind==='sparrow'&&(b.phase==='hidden'||b.phase==='warning'))return;
  const opacity=b.phase==='dead'?clamp(1-(b.elapsed-CORPSE_HOLD_MS)/CORPSE_FADE_MS,0,1):1;
@@ -164,7 +187,7 @@ export function drawAnimalWarning(ctx,imgs,b){
   ctx.drawImage(imgs['sparrow-warning'],x-60,y-42,120,84);ctx.restore();
  }else{
   const i=Math.min(4,Math.floor(b.elapsed/COW_WARN_MS*5));
-  cell(ctx,imgs.cowfx,i,5,x-84*COW_ATTACK_SCALE,y-105*COW_ATTACK_SCALE,168*COW_ATTACK_SCALE,168*COW_ATTACK_SCALE);
+  drawCowWarning(ctx,imgs.cowfx,i,x,y);
  }
 }
 export function drawAnimalEffects(ctx,imgs,effects,room){
@@ -182,7 +205,7 @@ export function drawAnimalEffects(ctx,imgs,effects,room){
    cell(ctx,imgs.sparrowfx,8+i4,4,x-55,y-alt-118,110,132);
   }else if(fx.kind==='cow-impact'){
    const i=Math.min(4,Math.floor(fx.elapsed/fx.duration*5));
-   cell(ctx,imgs.cowfx,5+i,5,x-84*COW_ATTACK_SCALE,y-142*COW_ATTACK_SCALE,168*COW_ATTACK_SCALE,168*COW_ATTACK_SCALE);
+   drawCowImpact(ctx,imgs.cowfx,i,x,y);
   }
  }
 }

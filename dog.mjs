@@ -1,10 +1,12 @@
 import {nudgeEnemy} from './combat.mjs?v=27';
+import {playerBodyContact} from './player-hitbox.mjs?v=29';
 
 // One axe belongs to an individual dog. The atlas already contains the held axe.
-export const DOG_HP=10, DOG_DAMAGE=3, DOG_SIZE=1;
+export const DOG_HP=10, DOG_DAMAGE=3, DOG_SIZE=.9;
 export const DOG_SPEED=170, DOG_RETRIEVE_SPEED=240, DOG_SIGHT=650, DOG_THROW_RANGE=480;
 export const DOG_THROW_WINDUP_MS=340, DOG_THROW_FOLLOW_MS=260, DOG_PICKUP_MS=390, DOG_REARM_MS=650;
 export const DOG_AXE_SPEED=380, DOG_AXE_DISTANCE=620, DOG_AXE_IMPACT_MS=300;
+const AXE_AIR_HEIGHT=54, AXE_RADIUS=21;
 export const DOG_STAGGER_MS=400, DOG_DYING_MS=600, DOG_CORPSE_MS=1000, DOG_FADE_MS=500;
 const clamp=(n,a,b)=>Math.min(b,Math.max(a,n));
 const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
@@ -18,7 +20,7 @@ function faceAt(b,p){
 }
 function bounds(room){
  // Grounded axe and dog's feet must share the same walkable bounds.
- return {left:room.wall.left+30,right:room.w-room.wall.right-30,top:room.wall.top+21,bottom:room.h-room.wall.bottom-21};
+ return {left:room.wall.left+30*DOG_SIZE,right:room.w-room.wall.right-30*DOG_SIZE,top:room.wall.top+21*DOG_SIZE,bottom:room.h-room.wall.bottom-21*DOG_SIZE};
 }
 function point(b,room){
  const r=bounds(room);
@@ -36,24 +38,15 @@ function startThrow(b,p,room){
  faceAt(b,p);
  // The direction is decided when windup begins, and will never home toward
  // the player during either the windup or the projectile's flight.
- const origin=point({x:b.x+b.face*30,y:b.y},room),dx=p.x-origin.x,dy=p.y-origin.y,n=Math.hypot(dx,dy);
+ const origin=point({x:b.x+b.face*30*DOG_SIZE,y:b.y},room),dx=p.x-origin.x,dy=p.y-origin.y,n=Math.hypot(dx,dy);
  b.throwAim=n>1e-6?{x:dx/n,y:dy/n}:{x:b.face,y:0};
  phase(b,'throw');
 }
 function releaseAxe(b,room){
  if(!b.armed||b.axe)return false;
- const origin=point({x:b.x+b.face*30,y:b.y},room),aim=b.throwAim??b.aim;
+ const origin=point({x:b.x+b.face*30*DOG_SIZE,y:b.y},room),aim=b.throwAim??b.aim;
  b.armed=false;b.axe={...origin,phase:'air',dx:aim.x,dy:aim.y,travel:0,angle:0};
  return true;
-}
-function playerContact(x,y,dx,dy,p){
- // Swept ellipse in foot-anchor (ground-plane) coordinates. Include the axe radius.
- const a=(x-p.x)/40,b=(y-p.y)/34,c=dx/40,d=dy/34;
- const n=a*a+b*b-1;if(n<=0)return 0;
- const aa=c*c+d*d,bb=2*(a*c+b*d),disc=bb*bb-4*aa*n;
- if(aa<=0||disc<0)return Infinity;
- const t=(-bb-Math.sqrt(disc))/(2*aa);
- return t>=0&&t<=1?t:Infinity;
 }
 function wallContact(x,y,dx,dy,r){
  if(x<r.left||x>r.right||y<r.top||y>r.bottom)return 0;
@@ -65,7 +58,7 @@ function advanceAxe(b,room,p,dt,onDamage,onEffect){
  const a=b.axe;if(a?.phase!=='air')return;
  const step=Math.min(DOG_AXE_SPEED*Math.max(0,dt),Math.max(0,DOG_AXE_DISTANCE-a.travel));
  const dx=a.dx*step,dy=a.dy*step;
- const wall=wallContact(a.x,a.y,dx,dy,bounds(room)),hit=playerContact(a.x,a.y,dx,dy,p);
+ const wall=wallContact(a.x,a.y,dx,dy,bounds(room)),hit=playerBodyContact(p,a.x,a.y-AXE_AIR_HEIGHT,a.x+dx,a.y+dy-AXE_AIR_HEIGHT,AXE_RADIUS);
  const t=Math.min(1,hit,wall);a.x+=dx*t;a.y+=dy*t;a.travel+=step*t;a.angle+=step*t*.06;
  if(hit!==Infinity&&hit<=wall){onDamage(DOG_DAMAGE);a.phase='ground';}
  else if(wall!==Infinity||a.travel>=DOG_AXE_DISTANCE-1e-6){a.phase='ground';}
@@ -134,7 +127,7 @@ export function receiveDogStrike(b,room,fx,damage){
  if(b.hp<=0||b.phase==='dead'||b.phase==='dying')return 0;
  const dealt=Math.min(b.hp,Math.max(0,damage));if(!dealt)return 0;
  b.hp-=dealt;b.flashMs=250;const stagger=fx.stage===3;
- nudgeEnemy(b,room,fx.aim,30,21,stagger?12:6);
+ nudgeEnemy(b,room,fx.aim,30*DOG_SIZE,21*DOG_SIZE,stagger?12:6);
  if(b.hp<=0){
   // Dispose of the unique axe safely; corpses cannot leave active hazards.
   b.axe=null;b.armed=false;b.throwAim=null;phase(b,'dying');
@@ -169,7 +162,7 @@ export function drawDog(ctx,imgs,b){
 }
 export function drawDogAxe(ctx,imgs,b){
  const a=b.axe;if(!a||!imgs.axe)return;
- const h=a.phase==='air'?54:10,sz=a.phase==='air'?50:44;
+ const h=a.phase==='air'?AXE_AIR_HEIGHT:10,sz=a.phase==='air'?50:44;
  // The first six supplied FX frames are spinning air around the airborne axe.
  // They follow the unique projectile rather than persisting at its launch site.
  if(a.phase==='air'&&imgs.dogfx){

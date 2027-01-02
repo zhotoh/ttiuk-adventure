@@ -1,3 +1,4 @@
+import {segmentHitsPlayerBody} from './player-hitbox.mjs?v=29';
 // Integer gameplay resources; max/min and current can be updated independently.
 export const STAT_KEYS=['health','shield','mana'];
 export const SHIELD_REGEN_DELAY_MS=4000, SHIELD_REGEN_INTERVAL_MS=1000, HUD_DELTA_MS=1100;
@@ -78,12 +79,11 @@ export function payCharge(stats,charge,now){
   setStat(stats,'mana',{value:stats.mana.value-10});charge.paidSteps++;
  }
 }
-// Segment-vs-ellipse in foot-anchor space: detects fast dashes without tunneling.
+// Swept boar body: three overlapping disks cover its broad horizontal torso.
+// Collision follows the visible body rather than the player's feet.
 export function dashHitsPlayer(x0,y0,x1,y1,player){
- const ax=(x0-player.x)/68,ay=(y0-player.y)/41,bx=(x1-player.x)/68,by=(y1-player.y)/41;
- const dx=bx-ax,dy=by-ay,den=dx*dx+dy*dy;
- const t=den?clamp(-(ax*dx+ay*dy)/den,0,1):0;
- return (ax+dx*t)**2+(ay+dy*t)**2<=1;
+ for(const x of [-27,0,27])if(segmentHitsPlayerBody(player,x0+x,y0-57,x1+x,y1-57,26))return true;
+ return false;
 }
 // The supplied three-row wooden artwork is horizontally sliced only in the fill section.
 // Labels and endcaps keep their shape when a maximum is later upgraded.
@@ -160,7 +160,7 @@ export function nudgeEnemy(enemy,room,aim,rx,ry,amount=NORMAL_KNOCKBACK){
 // Poise builds on successive hits. A stagger ends after 400ms; two seconds of immunity
 // follows it. Boar preserves its separate three-second armor and charge immunity.
 export const STAGGER_MS=400, STAGGER_IMMUNITY_MS=2000;
-export const STAGGER_RESISTANCE={boar:6,slime:3,mushroom:4,goblin:4,dartGoblin:3,sparrow:3,chicken:4,cow:6,mouse:3,dog:4,viking:5,bombMouse:3,knight:5,spear:4,crow:3,ghost:3,mage:3,shield:6,healer:3,spider:4};
+export const STAGGER_RESISTANCE={boar:6,slime:3,mushroom:4,goblin:4,dartGoblin:3,sparrow:3,chicken:4,cow:6,mouse:3,dog:4,viking:5,knight:5,spear:4,crow:3,ghost:3,mage:3,shield:6,healer:3,spider:4,bee:3,scarecrow:4,flail:6,crossbow:3};
 export function resolveStagger(enemy,kind,fx,now){
  const resistance=STAGGER_RESISTANCE[kind]??4;
  const blocked=enemy.phase==='hit'||now<(enemy.staggerUntil??0)||(kind==='boar'&&(enemy.phase==='charge'||enemy.armorMs>0));

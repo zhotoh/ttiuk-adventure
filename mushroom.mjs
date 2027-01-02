@@ -1,4 +1,5 @@
-import {nudgeEnemy} from './combat.mjs?v=26';
+import {nudgeEnemy} from './combat.mjs?v=29';
+import {playerBodyContact} from './player-hitbox.mjs?v=29';
 // Stationary ranged enemy. Sprite indices 0..3 idle, 4..7 attack, 8..11 hurt, 12..15 death.
 export const MUSHROOM_HP=9, MUSHROOM_DAMAGE=3, MUSHROOM_RANGE=540;
 export const MUSHROOM_ATTACK_FRAME_MS=140, MUSHROOM_IDLE_MS=900, MUSHROOM_RECOVERY_MS=1450;
@@ -45,23 +46,24 @@ export function mushroomFrame(m){
  if(m.phase==='hit')return 8+Math.min(3,Math.floor(m.elapsed/100));
  return Math.floor(m.elapsed/150)%4;
 }
-function sweepPlayer(x0,y0,x1,y1,p){
- const a=(x0-p.x)/34,b=(y0-(p.y-58))/44,c=(x1-p.x)/34,d=(y1-(p.y-58))/44;
- const dx=c-a,dy=d-b,den=dx*dx+dy*dy,t=den?clamp(-(a*dx+b*dy)/den,0,1):0;
- return (a+dx*t)**2+(b+dy*t)**2<=1;
-}
 export function advancePoisonShots(shots,rooms,activeRoom,player,dt,onDamage=()=>{},onSplash=()=>{}){
  const live=[];
  for(const shot of shots){
   if(shot.room!==activeRoom)continue;
-  const r=rooms[shot.room],ox=shot.x,oy=shot.y;shot.elapsed+=dt*1000;
-  const speed=shot.speed??POISON_SPEED;shot.x+=shot.dx*speed*dt;shot.y+=shot.dy*speed*dt;
-  // Larger dart artwork extends forward; use its leading section for contact.
+  const r=rooms[shot.room],ox=shot.x,oy=shot.y,old=shot.elapsed;shot.elapsed+=dt*1000;
+  const speed=shot.speed??POISON_SPEED,life=shot.lifetime??POISON_LIFETIME_MS;
+  const step=Math.min(dt,Math.max(0,(life-old)/1000)),dx=shot.dx*speed*step,dy=shot.dy*speed*step;
+  // Dart damage is its leading point; poison has a small visible core.
+  // Both positions are the rendered world coordinates, never foot space.
   const tip=shot.kind==='dart'?23:0,tx=shot.dx*tip,ty=shot.dy*tip;
-  const hit=sweepPlayer(ox+tx,oy+ty,shot.x+tx,shot.y+ty,player);
-  const wall=shot.x<r.wall.left||shot.x>r.w-r.wall.right||shot.y<r.wall.top||shot.y>r.h-r.wall.bottom;
-  if(hit){onDamage(shot.damage,shot.kind??'poison');onSplash(shot.x,shot.y,shot.kind??'poison');continue;}
-  if(wall||shot.elapsed>=(shot.lifetime??POISON_LIFETIME_MS)){onSplash(clamp(shot.x,r.wall.left,r.w-r.wall.right),clamp(shot.y,r.wall.top,r.h-r.wall.bottom),shot.kind??'poison');continue;}
+  const x0=ox+tx,y0=oy+ty,pad=shot.kind==='dart'?0:8;
+  const contact=playerBodyContact(player,x0,y0,x0+dx,y0+dy,pad);
+  const wx=x0<r.wall.left||x0>r.w-r.wall.right?0:dx>0?(r.w-r.wall.right-x0)/dx:dx<0?(r.wall.left-x0)/dx:Infinity;
+  const wy=y0<r.wall.top||y0>r.h-r.wall.bottom?0:dy>0?(r.h-r.wall.bottom-y0)/dy:dy<0?(r.wall.top-y0)/dy:Infinity;
+  const wall=Math.min(wx,wy),t=clamp(Math.min(contact,wall,1),0,1);
+  shot.x=ox+dx*t;shot.y=oy+dy*t;
+  if(contact<=1&&contact<=wall){onDamage(shot.damage,shot.kind??'poison');onSplash(shot.x+tx,shot.y+ty,shot.kind??'poison');continue;}
+  if(wall<=1||shot.elapsed>=life){onSplash(clamp(shot.x+tx,r.wall.left,r.w-r.wall.right),clamp(shot.y+ty,r.wall.top,r.h-r.wall.bottom),shot.kind??'poison');continue;}
   live.push(shot);
  }
  return live;
