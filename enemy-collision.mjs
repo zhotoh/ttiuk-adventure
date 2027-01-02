@@ -1,7 +1,7 @@
 // Footprint collisions are independent of artwork, weapon swings and flying sprites.
 // Vertical radii are smaller for the top-down perspective.
 import {boarBoundaryPath,BOAR_DASH_MAX} from './boar.mjs?v=29';
-const radii={boar:[55,28],slime:[27,21],mushroom:[28,20],goblin:[27,18.9],dartGoblin:[24,17],sparrow:[20,15],chicken:[27,18.9],cow:[49.4,33.8],mouse:[20,15],dog:[27,18.9],viking:[32,21],knight:[30,21],spear:[28,21],shield:[33,23],crow:[20,15],ghost:[21,17],mage:[27,20],healer:[26,20],spider:[20.3,13.3],bee:[21,15],scarecrow:[29,20],flail:[32,22],crossbow:[27,19]};
+const radii={boar:[55,28],slime:[27,21],mushroom:[28,20],goblin:[27,18.9],dartGoblin:[24,17],sparrow:[20,15],chicken:[27,18.9],cow:[49.4,33.8],mouse:[20,15],dog:[27,18.9],viking:[32,21],knight:[30,21],spear:[28,21],shield:[33,23],crow:[20,15],ghost:[21,17],mage:[27,20],healer:[26,20],spider:[20.3,13.3],bee:[21,15],scarecrow:[29,20],flail:[32,22],crossbow:[27,19],greatsword:[36,25],toad:[30,21]};
 export const solidEnemy=({kind,b})=>b.hp>0&&!(kind==='boar'&&b.phase==='charge')&&(kind!=='sparrow'||['ground','hit'].includes(b.phase));
 export const enemyFootprint=kind=>radii[kind]??[30,21];
 const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
@@ -51,7 +51,7 @@ export function resolveEnemyCollisions(entries,room){
  for(let i=0;i<solid.length;i++){
   const {kind,b}=solid[i],dx=b.x-starting[i].x,dy=b.y-starting[i].y;
   if(Math.abs(dx)+Math.abs(dy)<1e-8)continue;
-  if(kind==='slime'&&b.phase==='hop'){for(const q of [b.from,b.to])if(q){q.x+=dx;q.y+=dy;}}
+  if((kind==='slime'||kind==='toad')&&b.phase==='hop'){for(const q of [b.from,b.to])if(q){q.x+=dx;q.y+=dy;}}
   if((kind==='slime'||kind==='boar')&&b.phase==='hit'){for(const q of [b.hitFrom,b.hitTo])if(q){q.x+=dx;q.y+=dy;}}
   if(kind==='boar'&&b.phase==='prep'){
    const boundary=boarBoundaryPath(b,room,b.dx,b.dy),remaining=BOAR_DASH_MAX;
